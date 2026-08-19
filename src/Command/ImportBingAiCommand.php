@@ -80,9 +80,22 @@ final class ImportBingAiCommand extends Command
         $importer = new BingAiImporter();
         $measuredAt = date('Y-m-t', strtotime($month . '-01'));
 
-        $queriesFile = $input->getOption('file')
-            ?: $this->findReport($dir, ['AISearchQueries', 'SearchQueries'], $month)
-            ?: (is_file("{$dir}/{$month}.csv") ? "{$dir}/{$month}.csv" : null);
+        // Herkunft je Report mitführen: Bing benennt nach Download-Tag, deshalb kann eine
+        // Datei ohne passenden Monats-Tag (oder der generische <monat>.csv-Fallback) aus
+        // einem ANDEREN Zeitraum stammen als der Rest. Das muss sichtbar sein.
+        $queriesFile = $input->getOption('file');
+        $queriesOrigin = $queriesFile ? 'explizit via --file' : null;
+        if (!$queriesFile) {
+            $queriesFile = $this->findReport($dir, ['AISearchQueries', 'SearchQueries'], $month);
+            if ($queriesFile) {
+                $queriesOrigin = $this->monthTagged($queriesFile, $month)
+                    ? 'Monat im Dateinamen'
+                    : 'OHNE Monat im Dateinamen (neueste passende Datei)';
+            } elseif (is_file("{$dir}/{$month}.csv")) {
+                $queriesFile = "{$dir}/{$month}.csv";
+                $queriesOrigin = "Fallback {$month}.csv";
+            }
+        }
         $overviewFile = $this->findReport($dir, ['AIPerformanceOverview', 'OverviewStats'], $month);
         $pagesFile    = $this->findReport($dir, ['AIPageStats', 'PageStats'], $month);
 
@@ -91,6 +104,35 @@ final class ImportBingAiCommand extends Command
             $io->note('Export unter bing.com/webmasters → AI Performance. Dateien in den Ordner '
                 . 'legen; der Monat wird über --month zugeordnet (Bing benennt nach Download-Tag).');
             return Command::FAILURE;
+        }
+
+        // Welche Datei liefert was? Ohne das ist nicht erkennbar, dass z.B. der Overview
+        // den vollen Monat abdeckt, die Queries aber aus einem Halbmonats-Export stammen.
+        $io->section('Verwendete Dateien');
+        $io->listing(array_filter([
+            $queriesFile  ? 'Queries:  ' . basename($queriesFile) . " ({$queriesOrigin})" : null,
+            $overviewFile ? 'Overview: ' . basename($overviewFile) : null,
+            $pagesFile    ? 'Seiten:   ' . basename($pagesFile) : null,
+        ]));
+
+        // Jede Datei ohne passenden Monats-Tag kann aus einem anderen Zeitraum stammen —
+        // findReport() nimmt dann einfach die neueste passende. Das darf nicht still passieren.
+        $warnings = [];
+        foreach ([
+            'Queries-Report'  => $queriesOrigin === 'explizit via --file' ? null : $queriesFile,
+            'Overview-Report' => $overviewFile,
+            'Seiten-Report'   => $pagesFile,
+        ] as $label => $file) {
+            if ($file !== null && !$this->monthTagged($file, $month)) {
+                $warnings[] = sprintf(
+                    'Der %s "%s" trägt den Berichtsmonat (%s) NICHT im Dateinamen — er stammt '
+                    . 'vermutlich aus einem anderen Zeitraum. Für %s neu exportieren.',
+                    $label,
+                    basename($file),
+                    $month,
+                    $month,
+                );
+            }
         }
 
         $did = [];
@@ -122,10 +164,42 @@ final class ImportBingAiCommand extends Command
             ], $measuredAt);
             $did[] = "Overview ({$overview['citations_total']} Citations gesamt)";
             $did[] = count($pages) . ' zitierte Seiten';
+
+            // Der Overview ist eine Tageszeitreihe → seine Zeilenzahl sagt, wie viele Tage
+            // des Monats der Export wirklich abdeckt. Ein Halbmonats-Export fällt hier auf.
+            $daysInMonth = (int) date('t', strtotime($month . '-01'));
+            if ($overviewFile && $overview['days'] > 0 && $overview['days'] < $daysInMonth) {
+                $warnings[] = sprintf(
+                    'Der Overview deckt nur %d von %d Tagen im %s ab — der Export umfasst den '
+                    . 'Monat nicht vollständig. Citations-Summe ist entsprechend zu niedrig.',
+                    $overview['days'],
+                    $daysInMonth,
+                    $month,
+                );
+            }
         }
 
         $io->success('Bing-AI importiert: ' . implode(', ', $did) . ", Stand {$measuredAt}.");
+        foreach ($warnings as $w) {
+            $io->warning($w);
+        }
         return Command::SUCCESS;
+    }
+
+    /**
+     * Trägt der Dateiname den Berichtsmonat (MM.YYYY / YYYY-MM / _YYYY-MM)?
+     * Achtung: ein Tages-Export wie „..._15.07.2026.csv" enthält „07.2026" ebenfalls —
+     * das erkennen wir hier nicht; dagegen hilft nur die Tages-Abdeckung des Overviews.
+     */
+    private function monthTagged(string $path, string $month): bool
+    {
+        [$y, $m] = explode('-', $month);
+        foreach (["{$m}.{$y}", "{$y}-{$m}", "_{$month}"] as $tag) {
+            if (stripos(basename($path), $tag) !== false) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
