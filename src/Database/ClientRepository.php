@@ -990,8 +990,10 @@ final class ClientRepository
     {
         $stmt = $this->db->prepare(
             'INSERT INTO social_metrics
-               (client_id, platform, account, followers, views_total, monthly_views, posts_total, source, measured_at)
-             VALUES (:cid, :platform, :account, :followers, :views, :mviews, :posts, :source, :mdate)
+               (client_id, platform, account, followers, views_total, monthly_views, posts_total,
+                monthly_posts, engagements, profile_views, source, measured_at)
+             VALUES (:cid, :platform, :account, :followers, :views, :mviews, :posts, :mposts,
+                     :eng, :pviews, :source, :mdate)
              ON DUPLICATE KEY UPDATE
                -- NULL-Werte überschreiben bestehende NICHT (COALESCE): so ergänzen sich
                -- Data-API-Zeile (Follower/Lifetime-Views) und OAuth-Zeile (echte Monats-
@@ -1000,6 +1002,9 @@ final class ClientRepository
                views_total=COALESCE(VALUES(views_total), views_total),
                monthly_views=COALESCE(VALUES(monthly_views), monthly_views),
                posts_total=COALESCE(VALUES(posts_total), posts_total),
+               monthly_posts=COALESCE(VALUES(monthly_posts), monthly_posts),
+               engagements=COALESCE(VALUES(engagements), engagements),
+               profile_views=COALESCE(VALUES(profile_views), profile_views),
                source=VALUES(source)'
         );
         $n = 0;
@@ -1007,7 +1012,9 @@ final class ClientRepository
             $stmt->execute([
                 'cid' => $clientId, 'platform' => $m->platform, 'account' => $m->account,
                 'followers' => $m->followers, 'views' => $m->viewsTotal, 'mviews' => $m->monthlyViews,
-                'posts' => $m->postsTotal, 'source' => $m->source, 'mdate' => $measuredAt,
+                'posts' => $m->postsTotal, 'mposts' => $m->monthlyPosts,
+                'eng' => $m->engagements, 'pviews' => $m->profileViews,
+                'source' => $m->source, 'mdate' => $measuredAt,
             ]);
             $n++;
         }
@@ -1027,7 +1034,7 @@ final class ClientRepository
      *
      * @return array<int,array{platform:string,account:string,followers:?int,views_total:?int,
      *         monthly_views:?int,views_partial:bool,posts_total:?int,monthly_posts:?int,
-     *         posts_partial:bool,source:string}>
+     *         posts_partial:bool,engagements:?int,profile_views:?int,source:string}>
      */
     public function socialMonthly(int $clientId, string $period): array
     {
@@ -1071,10 +1078,13 @@ final class ClientRepository
                 $viewsPartial = false;
             }
 
-            // Posts im Monat = Zuwachs des kumulativen Post-Zählers.
+            // Posts im Monat: echter Monatswert, wenn die Quelle ihn liefert (LinkedIn-Export),
+            // sonst Zuwachs des kumulativen Post-Zählers.
             $mp = null;
             $postsPartial = false;
-            if ($row['posts_total'] !== null) {
+            if ($row['monthly_posts'] !== null) {
+                $mp = (int) $row['monthly_posts'];
+            } elseif ($row['posts_total'] !== null) {
                 [$pBase, $postsPartial] = $baseFor('posts_total');
                 $mp = $pBase !== null ? max(0, (int) $row['posts_total'] - $pBase) : null;
             }
@@ -1089,6 +1099,8 @@ final class ClientRepository
                 'posts_total'    => $row['posts_total'] !== null ? (int) $row['posts_total'] : null,
                 'monthly_posts'  => $mp,
                 'posts_partial'  => $postsPartial,
+                'engagements'    => $row['engagements'] !== null ? (int) $row['engagements'] : null,
+                'profile_views'  => $row['profile_views'] !== null ? (int) $row['profile_views'] : null,
                 'source'         => (string) ($row['source'] ?? ''),
             ];
         }
@@ -1106,7 +1118,8 @@ final class ClientRepository
         $agg = $earliest ? 'MIN' : 'MAX';
         $stmt = $this->db->prepare(
             'SELECT s.platform, s.account, s.followers, s.views_total, s.monthly_views,
-                    s.posts_total, s.source, s.measured_at
+                    s.posts_total, s.monthly_posts, s.engagements, s.profile_views,
+                    s.source, s.measured_at
              FROM social_metrics s
              WHERE s.client_id = :cid AND s.measured_at BETWEEN :start AND :end
                AND s.measured_at = (

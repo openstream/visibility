@@ -213,7 +213,8 @@ final class ReportBuilder
      */
     private function socialHandles(array $cfg): string
     {
-        $labels = ['youtube' => 'YouTube', 'tiktok' => 'TikTok', 'instagram' => 'Instagram'];
+        $labels = ['youtube' => 'YouTube', 'tiktok' => 'TikTok', 'instagram' => 'Instagram',
+            'linkedin' => 'LinkedIn'];
         $parts = [];
         foreach ($labels as $key => $label) {
             $handles = array_values(array_filter((array) ($cfg['social'][$key] ?? [])));
@@ -1240,17 +1241,30 @@ final class ReportBuilder
             return ''; // keine Kanäle / noch nicht erhoben → Abschnitt weglassen
         }
 
-        $labels = ['youtube' => 'YouTube', 'tiktok' => 'TikTok', 'instagram' => 'Instagram'];
+        $labels = ['youtube' => 'YouTube', 'tiktok' => 'TikTok', 'instagram' => 'Instagram',
+            'linkedin' => 'LinkedIn'];
         $md = "## 5. Social Media\n\n";
         $md .= "_Sichtbarkeit der eigenen Social-Media-Kanäle: monatliche Views, veröffentlichte "
             . "Beiträge und Follower je Plattform._\n\n";
-        $md .= "| Plattform | Kanal | Views (Monat) | Beiträge (Monat) | Follower |\n"
-            . "|---|---|---:|---:|---:|\n";
+        // Interaktions-Spalte nur zeigen, wenn mindestens eine Quelle sie liefert —
+        // sonst stünde bei allen Kanälen „—" und die Tabelle würde unnötig breit.
+        $haveEngagements = false;
+        foreach ($rows as $r) {
+            if (($r['engagements'] ?? null) !== null) {
+                $haveEngagements = true;
+                break;
+            }
+        }
+
+        $md .= "| Plattform | Kanal | Views (Monat) | Beiträge (Monat) |"
+            . ($haveEngagements ? ' Interaktionen |' : '') . " Follower |\n"
+            . "|---|---|---:|---:|" . ($haveEngagements ? '---:|' : '') . "---:|\n";
 
         $totalViews = 0;
         $haveViews = false;
         $totalPosts = 0;
         $havePosts = false;
+        $totalEngagements = 0;
         $anyPartial = false;
         foreach ($rows as $r) {
             $label = $labels[$r['platform']] ?? ucfirst($r['platform']);
@@ -1268,10 +1282,17 @@ final class ReportBuilder
             $vStar = !empty($r['views_partial']) && $mv !== null ? '*' : '';
             $pStar = !empty($r['posts_partial']) && $mp !== null ? '*' : '';
             $anyPartial = $anyPartial || $vStar !== '' || $pStar !== '';
+            $eng = $r['engagements'] ?? null;
+            if ($eng !== null) {
+                $totalEngagements += $eng;
+            }
             $md .= '| ' . $label
                 . ' | ' . $this->cell((string) $r['account'])
                 . ' | ' . ($mv !== null ? number_format($mv, 0, ',', '\'') . $vStar : '—')
                 . ' | ' . ($mp !== null ? number_format($mp, 0, ',', '\'') . $pStar : '—')
+                . ($haveEngagements
+                    ? ' | ' . ($eng !== null ? number_format($eng, 0, ',', '\'') : '—')
+                    : '')
                 . ' | ' . ($r['followers'] !== null ? number_format($r['followers'], 0, ',', '\'') : '—')
                 . " |\n";
         }
@@ -1285,11 +1306,32 @@ final class ReportBuilder
             $md .= "**Beiträge gesamt (alle Plattformen):** "
                 . number_format($totalPosts, 0, ',', '\'') . "\n\n";
         }
+        if ($haveEngagements && $totalEngagements > 0) {
+            $md .= "**Interaktionen gesamt (alle Plattformen):** "
+                . number_format($totalEngagements, 0, ',', '\'') . "\n\n";
+            // Interaktionsrate = wie viele der Sichtkontakte zu einer Reaktion führten.
+            // Nur über die Kanäle rechnen, die BEIDES liefern, sonst wäre der Nenner zu gross.
+            $engViews = 0;
+            foreach ($rows as $r) {
+                if (($r['engagements'] ?? null) !== null && $r['monthly_views'] !== null) {
+                    $engViews += (int) $r['monthly_views'];
+                }
+            }
+            if ($engViews > 0) {
+                $md .= '**Interaktionsrate:** '
+                    . number_format($totalEngagements / $engViews * 100, 1, ',', '\'')
+                    . " % der Views führten zu einer Reaktion\n\n";
+            }
+        }
 
         $note = 'Monatliche Views je Kanal. Bei per OAuth verbundenen Kanälen sind '
             . 'es die exakten Monatswerte der offiziellen Analytics-APIs; sonst der Zuwachs der '
             . 'Gesamt-Views im Monat. „Beiträge (Monat)" ist der Zuwachs der veröffentlichten '
             . 'Beiträge. „—" bedeutet: noch kein Vergleichswert vorhanden.';
+        if ($haveEngagements) {
+            $note .= ' „Interaktionen" sind Likes, Kommentare und geteilte Beiträge im Monat; '
+                . 'sie liegen nur für Kanäle vor, deren Export sie ausweist.';
+        }
         if ($anyPartial) {
             $note .= ' * = nur ein Teil des Monats erfasst (der Kanal lieferte erst ab dem '
                 . 'ersten Messpunkt im Monat Vergleichswerte), der echte Monatswert liegt höher.';

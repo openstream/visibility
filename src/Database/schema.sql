@@ -188,13 +188,16 @@ CREATE TABLE IF NOT EXISTS visibility_history (
 CREATE TABLE IF NOT EXISTS social_metrics (
     id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     client_id    INT UNSIGNED NOT NULL,
-    platform     ENUM('youtube','tiktok','instagram') NOT NULL,
+    platform     ENUM('youtube','tiktok','instagram','linkedin') NOT NULL,
     account      VARCHAR(255) NOT NULL,           -- Kanal-ID/Handle/URL (Anzeige + Zuordnung)
     followers    BIGINT UNSIGNED NULL,            -- Subscriber/Follower
     views_total  BIGINT UNSIGNED NULL,            -- kumulierte Lifetime-Views (Data API; Basis für Monats-Delta)
     monthly_views BIGINT UNSIGNED NULL,           -- echte Monats-Views (Analytics/Insights via OAuth); sonst NULL
-    posts_total  INT UNSIGNED NULL,               -- Anzahl Videos/Posts (falls verfügbar)
-    source       VARCHAR(64)  NOT NULL,           -- youtube_data_api | youtube_analytics | instagram_graph | tiktok_api
+    posts_total  INT UNSIGNED NULL,               -- kumulierte Anzahl Videos/Posts (falls verfügbar)
+    monthly_posts INT UNSIGNED NULL,              -- im Monat veröffentlichte Posts, wenn die Quelle sie direkt liefert; sonst NULL
+    engagements  INT UNSIGNED NULL,               -- Interaktionen im Monat (Likes+Kommentare+Shares), wo verfügbar
+    profile_views INT UNSIGNED NULL,              -- Profilaufrufe im Monat (TikTok-Studio-Export)
+    source       VARCHAR(64)  NOT NULL,           -- youtube_data_api | youtube_analytics | instagram_graph | tiktok_api | linkedin_export
     measured_at  DATE         NOT NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_social (client_id, platform, account, measured_at),
@@ -204,6 +207,15 @@ CREATE TABLE IF NOT EXISTS social_metrics (
 
 -- Nachträglich ergänzte Spalte (falls social_metrics schon ohne monthly_views existiert).
 ALTER TABLE social_metrics ADD COLUMN IF NOT EXISTS monthly_views BIGINT UNSIGNED NULL AFTER views_total;
+-- LinkedIn nachgerüstet (Daten kommen per Export-Import, nicht via OAuth — s. LinkedInImporter).
+ALTER TABLE social_metrics MODIFY COLUMN platform ENUM('youtube','tiktok','instagram','linkedin') NOT NULL;
+-- Quellen, die die im Monat veröffentlichten Posts DIREKT liefern (LinkedIn-Export), statt
+-- eines kumulativen Zählers, aus dem der Report das Delta bildet.
+ALTER TABLE social_metrics ADD COLUMN IF NOT EXISTS monthly_posts INT UNSIGNED NULL AFTER posts_total;
+-- Interaktionen des Monats, wo die Quelle sie liefert (TikTok-Studio-Export, LinkedIn-Export).
+-- engagements = Summe der Interaktionen; profile_views nur bei TikTok.
+ALTER TABLE social_metrics ADD COLUMN IF NOT EXISTS engagements INT UNSIGNED NULL AFTER monthly_posts;
+ALTER TABLE social_metrics ADD COLUMN IF NOT EXISTS profile_views INT UNSIGNED NULL AFTER engagements;
 
 -- Openstream Visibility Score (OVS) je Monat: „aktive Sichtkontakte" plattformübergreifend.
 -- Wird beim Report berechnet und als Zeitreihe gespeichert (für den OVS-Trend-Chart).

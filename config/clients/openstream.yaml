@@ -64,6 +64,11 @@ social:
   youtube: ["@OpenstreamCH"]
   tiktok: ["@openstream.ch"]
   instagram: ["@openstream"]
+  # LinkedIn läuft über das persönliche Profil (Personenmarke), zählt aber zur
+  # Unternehmens-Sichtbarkeit. Kein OAuth: LinkedIns Analytics-API verlangt das
+  # Community-Management-Produkt inkl. App-Review → Daten kommen per XLSX-Export
+  # (`import-linkedin`), Dateien unter storage/raw/<slug>/linkedin/.
+  linkedin: ["Nick Weisser"]
 
 # Newsletter (Owned Media). provider: sendy | mailchimp. env_suffix = Slug in GROSSBUCHSTABEN
 # → Keys SENDY_API_KEY_<SUFFIX>/SENDY_URL_<SUFFIX> bzw. MAILCHIMP_API_KEY_<SUFFIX> aus .env.

@@ -8,6 +8,8 @@ use Openstream\Visibility\Command\ApproveCommand;
 use Openstream\Visibility\Command\BackfillCommand;
 use Openstream\Visibility\Command\CollectCommand;
 use Openstream\Visibility\Command\ImportBingAiCommand;
+use Openstream\Visibility\Command\ImportLinkedInCommand;
+use Openstream\Visibility\Command\ImportTikTokCommand;
 use Openstream\Visibility\Command\MigrateCommand;
 use Openstream\Visibility\Command\RefreshVolumeCommand;
 use Openstream\Visibility\Command\OnboardCommand;
@@ -34,6 +36,8 @@ $app->addCommands([
     new BackfillCommand(),
     new CollectCommand(),
     new ImportBingAiCommand(),
+    new ImportLinkedInCommand(),
+    new ImportTikTokCommand(),
     new RefreshVolumeCommand(),
     new ReportCommand(),
     new SendCommand(),
