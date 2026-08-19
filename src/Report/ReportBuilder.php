@@ -406,10 +406,11 @@ final class ReportBuilder
             $totalViews = 0;
             foreach ($social as $r) {
                 if ($r['monthly_views'] !== null) {
-                    $facts['social_media'][$r['platform']] = [
+                    $facts['social_media'][$r['platform']] = array_filter([
                         'views_monat' => $r['monthly_views'],
+                        'beitraege_monat' => $r['monthly_posts'] ?? null,
                         'follower' => $r['followers'],
-                    ];
+                    ], static fn($v) => $v !== null);
                     $totalViews += $r['monthly_views'];
                 }
             }
@@ -1241,12 +1242,16 @@ final class ReportBuilder
 
         $labels = ['youtube' => 'YouTube', 'tiktok' => 'TikTok', 'instagram' => 'Instagram'];
         $md = "## 5. Social Media\n\n";
-        $md .= "_Sichtbarkeit der eigenen Social-Media-Kanäle: monatliche Views und "
-            . "Follower je Plattform._\n\n";
-        $md .= "| Plattform | Kanal | Views (Monat) | Follower |\n|---|---|---:|---:|\n";
+        $md .= "_Sichtbarkeit der eigenen Social-Media-Kanäle: monatliche Views, veröffentlichte "
+            . "Beiträge und Follower je Plattform._\n\n";
+        $md .= "| Plattform | Kanal | Views (Monat) | Beiträge (Monat) | Follower |\n"
+            . "|---|---|---:|---:|---:|\n";
 
         $totalViews = 0;
         $haveViews = false;
+        $totalPosts = 0;
+        $havePosts = false;
+        $anyPartial = false;
         foreach ($rows as $r) {
             $label = $labels[$r['platform']] ?? ucfirst($r['platform']);
             $mv = $r['monthly_views'];
@@ -1254,9 +1259,19 @@ final class ReportBuilder
                 $totalViews += $mv;
                 $haveViews = true;
             }
+            $mp = $r['monthly_posts'] ?? null;
+            if ($mp !== null) {
+                $totalPosts += $mp;
+                $havePosts = true;
+            }
+            // * markiert einen Teilmonat (Basis war der erste Messpunkt im Monat, nicht der Vormonat).
+            $vStar = !empty($r['views_partial']) && $mv !== null ? '*' : '';
+            $pStar = !empty($r['posts_partial']) && $mp !== null ? '*' : '';
+            $anyPartial = $anyPartial || $vStar !== '' || $pStar !== '';
             $md .= '| ' . $label
                 . ' | ' . $this->cell((string) $r['account'])
-                . ' | ' . ($mv !== null ? number_format($mv, 0, ',', '\'') : '—')
+                . ' | ' . ($mv !== null ? number_format($mv, 0, ',', '\'') . $vStar : '—')
+                . ' | ' . ($mp !== null ? number_format($mp, 0, ',', '\'') . $pStar : '—')
                 . ' | ' . ($r['followers'] !== null ? number_format($r['followers'], 0, ',', '\'') : '—')
                 . " |\n";
         }
@@ -1266,10 +1281,20 @@ final class ReportBuilder
             $md .= "**Views gesamt (alle Plattformen):** "
                 . number_format($totalViews, 0, ',', '\'') . "\n\n";
         }
+        if ($havePosts) {
+            $md .= "**Beiträge gesamt (alle Plattformen):** "
+                . number_format($totalPosts, 0, ',', '\'') . "\n\n";
+        }
 
-        $md .= $this->gray('Monatliche Views je Kanal. Bei per OAuth verbundenen Kanälen sind '
+        $note = 'Monatliche Views je Kanal. Bei per OAuth verbundenen Kanälen sind '
             . 'es die exakten Monatswerte der offiziellen Analytics-APIs; sonst der Zuwachs der '
-            . 'Gesamt-Views im Monat. „—" bedeutet: noch kein Vergleichswert vorhanden.') . "\n\n";
+            . 'Gesamt-Views im Monat. „Beiträge (Monat)" ist der Zuwachs der veröffentlichten '
+            . 'Beiträge. „—" bedeutet: noch kein Vergleichswert vorhanden.';
+        if ($anyPartial) {
+            $note .= ' * = nur ein Teil des Monats erfasst (der Kanal lieferte erst ab dem '
+                . 'ersten Messpunkt im Monat Vergleichswerte), der echte Monatswert liegt höher.';
+        }
+        $md .= $this->gray($note) . "\n\n";
 
         return $md;
     }

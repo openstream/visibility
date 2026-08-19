@@ -1017,11 +1017,17 @@ final class ClientRepository
     /**
      * Social-Kennzahlen je Kanal für einen Monat (für den Report). Monats-Views:
      *  - falls echte `monthly_views` vorliegen (OAuth/Analytics): diese direkt nutzen.
-     *  - sonst: jüngster views_total-Stand im Monat minus jüngster Stand im Vormonat
+     *  - sonst: jüngster views_total-Stand im Monat minus Basis-Stand
      *    (Lifetime-Delta, geclampt auf ≥0 gegen rückwirkende Zähler-Korrekturen).
+     * Posts im Monat immer als Delta des kumulativen posts_total.
+     *
+     * Basis ist bevorzugt der Vormonat (voller Monat). Fehlt der, dient der erste
+     * Messpunkt IM Monat als Basis — dann deckt das Delta nur einen Teil des Monats ab
+     * und `views_partial`/`posts_partial` sind true, damit der Report das kennzeichnet.
      *
      * @return array<int,array{platform:string,account:string,followers:?int,views_total:?int,
-     *         monthly_views:?int,posts_total:?int,source:string}>
+     *         monthly_views:?int,views_partial:bool,posts_total:?int,monthly_posts:?int,
+     *         posts_partial:bool,source:string}>
      */
     public function socialMonthly(int $clientId, string $period): array
     {
@@ -1033,24 +1039,57 @@ final class ClientRepository
         $latest = $this->latestSocialInRange($clientId, $start, $end);
         // Jüngster Stand je (platform, account) im Vormonat (für das Delta-Fallback).
         $prev = $this->latestSocialInRange($clientId, $pStart, $pEnd);
+        // Frühester Stand IM Zielmonat — zweite Basis, falls der Vormonat nichts hergibt
+        // (Kanal erst im Monat angebunden oder Vormonat aus einer Quelle ohne Gesamtwerte).
+        $first = $this->latestSocialInRange($clientId, $start, $end, true);
 
         $out = [];
         foreach ($latest as $key => $row) {
+            // Basis für kumulative Zähler PRO FELD bestimmen: bevorzugt der Vormonat (deckt
+            // den vollen Monat ab), sonst der erste Messpunkt im Monat (Teilmonat). Pro Feld,
+            // weil eine Vormonats-Zeile existieren kann, in der genau dieses Feld NULL ist
+            // (z.B. TikTok aus dem Studio-CSV: monthly_views gesetzt, views_total leer).
+            $baseFor = function (string $field) use ($key, $prev, $first, $row): array {
+                if (isset($prev[$key]) && $prev[$key][$field] !== null) {
+                    return [(int) $prev[$key][$field], false];
+                }
+                if (isset($first[$key]) && $first[$key][$field] !== null
+                    && $first[$key]['measured_at'] !== $row['measured_at']) {
+                    return [(int) $first[$key][$field], true]; // nur Teilmonat abgedeckt
+                }
+                return [null, false];
+            };
+
             if ($row['monthly_views'] !== null) {
                 $mv = (int) $row['monthly_views']; // echter Monatswert (OAuth)
-            } elseif ($row['views_total'] !== null && isset($prev[$key]) && $prev[$key]['views_total'] !== null) {
-                $mv = max(0, (int) $row['views_total'] - (int) $prev[$key]['views_total']); // Delta-Fallback
+                $viewsPartial = false;
+            } elseif ($row['views_total'] !== null) {
+                [$vBase, $viewsPartial] = $baseFor('views_total');
+                $mv = $vBase !== null ? max(0, (int) $row['views_total'] - $vBase) : null;
             } else {
                 $mv = null;
+                $viewsPartial = false;
             }
+
+            // Posts im Monat = Zuwachs des kumulativen Post-Zählers.
+            $mp = null;
+            $postsPartial = false;
+            if ($row['posts_total'] !== null) {
+                [$pBase, $postsPartial] = $baseFor('posts_total');
+                $mp = $pBase !== null ? max(0, (int) $row['posts_total'] - $pBase) : null;
+            }
+
             $out[] = [
-                'platform'      => $row['platform'],
-                'account'       => $row['account'],
-                'followers'     => $row['followers'] !== null ? (int) $row['followers'] : null,
-                'views_total'   => $row['views_total'] !== null ? (int) $row['views_total'] : null,
-                'monthly_views' => $mv,
-                'posts_total'   => $row['posts_total'] !== null ? (int) $row['posts_total'] : null,
-                'source'        => (string) ($row['source'] ?? ''),
+                'platform'       => $row['platform'],
+                'account'        => $row['account'],
+                'followers'      => $row['followers'] !== null ? (int) $row['followers'] : null,
+                'views_total'    => $row['views_total'] !== null ? (int) $row['views_total'] : null,
+                'monthly_views'  => $mv,
+                'views_partial'  => $viewsPartial,
+                'posts_total'    => $row['posts_total'] !== null ? (int) $row['posts_total'] : null,
+                'monthly_posts'  => $mp,
+                'posts_partial'  => $postsPartial,
+                'source'         => (string) ($row['source'] ?? ''),
             ];
         }
         return $out;
@@ -1060,15 +1099,18 @@ final class ClientRepository
      * Jüngster social_metrics-Stand je (platform, account) in einem Datumsbereich.
      * @return array<string,array<string,mixed>> key = "platform|account"
      */
-    private function latestSocialInRange(int $clientId, string $start, string $end): array
+    private function latestSocialInRange(int $clientId, string $start, string $end, bool $earliest = false): array
     {
+        // MIN statt MAX liefert den ERSTEN Stand im Bereich — Basis für das Delta, wenn der
+        // Vormonat keinen Vergleichswert hat (z.B. Kanal erst im Monat angebunden).
+        $agg = $earliest ? 'MIN' : 'MAX';
         $stmt = $this->db->prepare(
             'SELECT s.platform, s.account, s.followers, s.views_total, s.monthly_views,
                     s.posts_total, s.source, s.measured_at
              FROM social_metrics s
              WHERE s.client_id = :cid AND s.measured_at BETWEEN :start AND :end
                AND s.measured_at = (
-                   SELECT MAX(measured_at) FROM social_metrics
+                   SELECT ' . $agg . '(measured_at) FROM social_metrics
                    WHERE client_id = :cid2 AND platform = s.platform AND account = s.account
                      AND measured_at BETWEEN :start2 AND :end2
                )'
