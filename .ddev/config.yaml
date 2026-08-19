@@ -291,3 +291,8 @@ corepack_enable: false
 # information on the commands that can be extended and the tasks you can define
 # for them. Example:
 #hooks:
+
+# Fixed host ports (avoid clashes with other DDEV projects)
+host_webserver_port: "33101"
+host_https_port: "33102"
+host_db_port: "33103"
