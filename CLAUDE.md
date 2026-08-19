@@ -20,13 +20,16 @@ und misst zusätzlich den **Zustand der Website selbst**:
 - **Onsite/technisches SEO** (Audit der Kundenseite),
 - **Offsite SEO** (Backlink-/Autoritätsprofil).
 
-**Social Media** (gebaut & live für openstream): YouTube, Instagram, TikTok (LinkedIn weg).
+**Social Media** (gebaut & live für openstream): YouTube, Instagram, TikTok, LinkedIn.
 Fokus **echte monatliche Views der EIGENEN Kunden-Kanäle** via **OAuth** — der Kunde verbindet
 seine Kanäle selbst über die Web-App (`/connect/<platform>`), Refresh-Token verschlüsselt
 in der DB. Instagram läuft über den **Instagram-Login-Weg** (`graph.instagram.com`, echte
-Monats-Views), TikTok über die **Display API** (Sandbox reicht, Monats-Views als Delta),
-YouTube über die **Analytics API** (+ Data API als Fallback ohne OAuth).
-**Kein Scraping (Apify ist raus), kein Wettbewerber-Tracking** (Nick-Entscheidung Juli 2026).
+Monats-Views), YouTube über die **Analytics API** (+ Data API als Fallback ohne OAuth).
+**TikTok und LinkedIn kommen per Datei-Import** (kein OAuth): TikToks Display API liefert
+nur kumulierte Lifetime-Views (Delta-Schätzung war 42 % zu tief) und keine Interaktionen,
+LinkedIns Analytics-API verlangt einen mehrwöchigen App-Review. Beide daher über
+`import-tiktok` / `import-linkedin` aus dem jeweiligen Export (s. README → «Manuelle
+Exporte»). **Kein Scraping (Apify ist raus), kein Wettbewerber-Tracking** (Juli 2026).
 
 **Newsletter** (Roadmap, s. README, Owned Media): Öffnungs-/Klickraten, Bounces,
 Abmeldungen, Listen-Wachstum. Tool je Kunde verschieden — **Mailchimp** (viele Kunden,
@@ -70,12 +73,17 @@ Der Report kann **automatisch (monatlich) oder manuell** per Mail versendet werd
   kein Scraper. Falls ein Check über keine API verfügbar ist: mit Nick abklären,
   nicht eigenmächtig einen Crawler bauen.
   - **Social-Media-Daten:** über die **offiziellen APIs mit OAuth** — der Kunde verbindet
-    seine eigenen Kanäle selbst (YouTube Analytics, Instagram Graph Insights, TikTok
-    Display/Business). Liefert die EXAKTEN Monats-Views/Reichweite, die öffentlich bzw. via
-    Apify NICHT zuverlässig zu bekommen sind (Entscheidung Juli 2026: OAuth statt Apify).
+    seine eigenen Kanäle selbst (YouTube Analytics, Instagram Graph Insights). Liefert die
+    EXAKTEN Monats-Views/Reichweite, die öffentlich bzw. via Apify NICHT zuverlässig zu
+    bekommen sind (Entscheidung Juli 2026: OAuth statt Apify).
     **Kein Scraping, kein Wettbewerber-Tracking.** YouTube Data API (nur API-Key, ohne
     OAuth) bleibt als einfacher öffentlicher Fallback. Nur aggregierte Account-Stats des
     Kunden, keine Personendaten. Details s. README → „Social via OAuth".
+    **Wo die API die Frage nicht beantwortet, ist der offizielle Datei-Export der richtige
+    Weg — nicht Scraping:** TikTok (Display API kennt nur Lifetime-Summen, keine
+    Interaktionen) und LinkedIn (Analytics-API erst nach mehrwöchigem App-Review) laufen
+    über `import-tiktok` / `import-linkedin`. Gilt als Muster für weitere Kanäle: erst API
+    prüfen, dann offizieller Export, **nie** Scraping.
 - **Grundsätzlich für Nick — MIT einer Ausnahme (OAuth-Verbindung):** Kein Kundenportal,
   kein Rollen-/Rechte-System, kein Report-Zugang für Kunden. Auswertung/Reports laufen
   weiter nur über CLI/Nick. **Die EINZIGE Kundeninteraktion:** eine schlanke OAuth-
@@ -171,9 +179,25 @@ ddev start
 ddev composer install
 ddev exec php bin/console onboard --client=<slug>   # einmalig: Keywords + GEO-Prompts generieren → Kundenfreigabe
 ddev exec php bin/console collect --client=<slug>   # wöchentlich: Daten erheben (Zeitreihe)
-ddev exec php bin/console report  --client=<slug> --month=2026-07  # monatlich: Report + Charts
+
+# monatlich (am Monatsletzten, sonst ist der Monat unvollständig):
+ddev exec php bin/console collect --client=<slug> --date=2026-07-31 \
+  --serp --geo --onsite --offsite --labs --pagespeed --security --social --newsletter
+ddev exec php bin/console import-bing-ai  --client=<slug> --month=2026-07  # Datei-Importe,
+ddev exec php bin/console import-linkedin --client=<slug> --month=2026-07  # vorher Exporte
+ddev exec php bin/console import-tiktok   --client=<slug> --month=2026-07  # ablegen
+ddev exec php bin/console report  --client=<slug> --month=2026-07  # Report + Charts
 ddev exec php bin/console send    --client=<slug> --month=2026-07 [--dry-run]
 ```
+
+**Fallstricke, die schon Zeit gekostet haben:**
+- **Mutagen-Sync:** Der Container schreibt Report/Charts, der Host sieht sie erst nach
+  `ddev mutagen sync`. Ein `report`-Lauf kann Erfolg melden, während auf dem Host noch die
+  alte Datei liegt — nicht als «Cache» oder «kein Effekt» fehldeuten.
+- **Historische `collect`-Läufe:** Bing WMT und DataForSEO-SERP werden bewusst übersprungen
+  (liefern nur den aktuellen Stand). Der Report nutzt dafür die Wochenstände aus dem Monat.
+- **Datei-Importe prüfen ihre Herkunft selbst:** Sie melden, welche Datei sie nehmen, und
+  warnen bei Teilmonaten oder falschem Monat im Namen. Diese Warnungen ernst nehmen.
 
 ## Offene Punkte
 

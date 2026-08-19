@@ -7,9 +7,9 @@ Social Media und Newsletter) und leitet daraus konkrete Optimierungsmöglichkeit
 - **Website** in **Google & Bing** (klassisches SEO: Rankings, Onsite, Backlinks)
   und in **ChatGPT, Perplexity, Gemini & AI Overviews** (GEO: wird die Marke in
   KI-Antworten erwähnt/zitiert?).
-- **Social Media** (TikTok, Instagram, YouTube): Follower, Views, Engagement,
-  Wachstum — nur die *eigenen* Kunden-Accounts (via OAuth verbunden), kein
-  Wettbewerber-Tracking.
+- **Social Media** (TikTok, Instagram, YouTube, LinkedIn): Follower, Views, Beiträge,
+  Interaktionen, Wachstum — nur die *eigenen* Kunden-Accounts (via OAuth verbunden bzw.
+  per Export importiert), kein Wettbewerber-Tracking.
 - **Newsletter** (Owned Media): Öffnungs-/Klickraten, Listen-Wachstum (Sendy + Mailchimp).
 
 Erzeugt pro Kunde einen monatlichen, ausführlichen Report auf Deutsch inkl.
@@ -34,9 +34,36 @@ ddev exec php bin/console approve --client=<slug>          # freigeben
 ddev exec php bin/console collect --client=<slug>          # Rankings erheben (wöchentlich)
 ```
 
+**Monatsabschluss** (am Monatsletzten, damit der Monat vollständig ist):
+
+```bash
+M=2026-07; LAST=2026-07-31          # Berichtsmonat + sein letzter Tag
+# 1. Volle Erhebung. --date setzt den Stichtag; bei einem abgeschlossenen Monat holt
+#    collect GSC rückwirkend für genau diesen Monat.
+ddev exec php bin/console collect --client=<slug> --date=$LAST \
+  --serp --geo --onsite --offsite --labs --pagespeed --security --social --newsletter
+# 2. Manuelle Exporte importieren (s. «Manuelle Exporte» — Dateien vorher ablegen)
+ddev exec php bin/console import-bing-ai  --client=<slug> --month=$M
+ddev exec php bin/console import-linkedin --client=<slug> --month=$M
+ddev exec php bin/console import-tiktok   --client=<slug> --month=$M
+# 3. Report + Charts
+ddev exec php bin/console report --client=<slug> --month=$M
+```
+
+**Bei rückwirkenden Läufen bewusst übersprungen:** **Bing WMT** (GetQueryStats liefert nur
+den aktuellen rollierenden Stand) und **DataForSEO-SERP** (nur der Rang von heute). Beide
+würden sonst heutige Rankings auf den Berichtsmonat datieren. Der Report nutzt für diese
+Kanäle die während des Monats erhobenen Wochenstände — ein Grund, `collect` wirklich
+wöchentlich laufen zu lassen und nicht erst am Monatsende.
+
+> **Achtung bei DDEV + Mutagen:** Der Container schreibt Report und Charts, der Sync trägt
+> sie erst danach auf den Host. Wirkt der Report unverändert, obwohl das Kommando Erfolg
+> meldete: `ddev mutagen sync`. Prüfen mit `ddev exec ls -la storage/reports/<slug>/`.
+
 ## Inhalt
 
 - [Recherche: Datenquellen & Dienste](#recherche-datenquellen--dienste-juli-2026)
+- [Manuelle Exporte (Bing AI, LinkedIn, TikTok)](#manuelle-exporte-die-einzigen-handgriffe-pro-monat)
 - [Kostenübersicht](#kostenübersicht--pro-domain--monat-wöchentliche-erhebung)
 - [Keyword- & GEO-Prompt-Generierung (Onboarding)](#keyword--geo-prompt-generierung-onboarding-kern)
 - [Marktverteilung Schweiz](#marktverteilung-schweiz-kontext-für-dashboard--report)
@@ -123,8 +150,8 @@ Trust-Flow/Citation-Flow-Metrik (Majestic-exklusiv) — brauchen wir nicht.
 
 Sichtbarkeit ist mehr als die Website: **Social Media** gehört zum Auftritt eines
 Unternehmens dazu. Ziel: **echte monatliche Views/Reichweite** und Follower-Wachstum der
-**eigenen** Kanäle des Kunden. Plattformen: **YouTube, Instagram, TikTok**.
-Zeitreihe bauen wir selbst (wöchentlich `collect` → DB).
+**eigenen** Kanäle des Kunden. Plattformen: **YouTube, Instagram, TikTok** (OAuth) und
+**LinkedIn** (Export-Import, s.u.). Zeitreihe bauen wir selbst (wöchentlich `collect` → DB).
 
 **Kernentscheidung (Juli 2026 — Kurskorrektur weg von Apify):** Für zuverlässige,
 **exakte Monats-Views** führt kein Weg an den **offiziellen APIs mit OAuth** vorbei.
@@ -138,7 +165,8 @@ skaliert (kein Setup-Aufwand pro Kunde) und liefert die genauesten Daten.
 |---|---|---|
 | **YouTube** | **Analytics API** (`youtubeAnalytics.reports.query`, Scope `yt-analytics.readonly`) | echte Monats-`views`, Watchtime, Subscriber-Gains, **Shorts-vs-Video-Split** (`creatorContentType`). |
 | **Instagram** | **Instagram-Login + Graph Insights** (`graph.instagram.com/me/insights`, Business/Creator) | echte Reichweite/Views + Follower — das, was öffentlich GAR nicht geht. Fürs eigene Konto ohne vollen App-Review (Dev-Modus), keine FB-Seite nötig. |
-| **TikTok** | **Display API** (eigenes verbundenes Konto, Sandbox reicht) | Video-Views/Engagement des eigenen Kontos; Monats-Views als Delta. Keine historischen Monate (nur Momentaufnahme). |
+| **TikTok** | **Display API** (eigenes verbundenes Konto, Sandbox reicht) + **Studio-CSV-Export** | API: Video-Views/Engagement, Monats-Views nur als Delta, keine historischen Monate. **Der Studio-Export liefert die echten Tageswerte** inkl. Profilaufrufen/Likes/Kommentaren/Shares und überschreibt die Delta-Schätzung (s. «Manuelle Exporte»). |
+| **LinkedIn** | **XLSX-Export** (kein OAuth — s. «Manuelle Exporte») | Impressionen, erreichte Mitglieder, Follower + Zuwachs, Interaktionen, im Monat veröffentlichte Beiträge. |
 
 **Architektur der OAuth-Anbindung** (s. «Social via OAuth» unten für Details):
 - Schlanke **Verbindungsseite** je Kunde: OAuth-Consent → **Refresh-Token verschlüsselt in
@@ -178,10 +206,15 @@ für Kunden — nur das Verbinden der Kanäle.
   |---|---|---|---|
   | `YouTubeAnalyticsProvider` | YouTube Analytics `reports` | **echt** (month-to-date) | via Data API |
   | `InstagramInsightsProvider` | `graph.instagram.com/me/insights` (`views`,`reach`) | **echt** (Zeitraumswert, kein Delta) | `followers_count` |
-  | `TikTokProvider` | Display API `video/list` + `user/info` | **Delta** aus `viewsTotal` (Lifetime-Summe) | `follower_count` |
+  | `TikTokProvider` | Display API `video/list` + `user/info` | **Delta** aus `viewsTotal` (Lifetime-Summe) — in der Praxis vom Studio-Export überschrieben | `follower_count` |
 
   Ergebnis → `social_metrics`; `socialMonthly()` liefert je Kanal den echten Monatswert
-  bzw. das Delta zweier wöchentlicher Stände.
+  bzw. das Delta zweier wöchentlicher Stände. **Basis für Deltas wird pro Feld bestimmt:**
+  bevorzugt der Vormonat (voller Monat), sonst der erste Messpunkt im Monat — dann deckt das
+  Delta nur einen Teil des Monats ab und der Report kennzeichnet den Wert mit `*`. Pro Feld,
+  weil eine Vormonats-Zeile existieren kann, in der genau dieses Feld NULL ist (so fehlten
+  bis August 2026 die TikTok-Views komplett: die Juni-Zeile kam aus dem Studio-CSV und hatte
+  `views_total` leer).
 - **Freischaltung je Plattform (so eingerichtet):**
   - *YouTube* — Google-Cloud-OAuth-Client, Scope `yt-analytics.readonly`.
   - *TikTok* — App auf https://developers.tiktok.com/apps/, Produkt «Login Kit», Scopes
@@ -195,8 +228,44 @@ für Kunden — nur das Verbinden der Kanäle.
     Wichtig: die *Instagram*-App-ID verwenden, nicht die Facebook-App-ID. **Keine** FB-Seite nötig.
 - **Status: LIVE.** Alle drei Kanäle sind für openstream real verbunden und liefern echte
   Zahlen (`collect --social`). YouTube/Instagram liefern Juni rückwirkend (Analytics- bzw.
-  90-Tage-Insights-Fenster); TikTok-Juni kam aus dem TikTok-Studio-CSV-Export (die Display API
-  liefert keine historischen Monate) und akkumuliert ab Juli per Delta.
+  90-Tage-Insights-Fenster); TikTok kommt aus dem Studio-CSV-Export, weil die Display API
+  weder historische Monate noch Interaktionen liefert.
+- **Refresh-Tokens laufen ab.** Google invalidiert den YouTube-Token (`invalid_grant`, 400)
+  — dann greift still der Data-API-Fallback und die Monats-Views werden zur Delta-Schätzung
+  (August 2026: 1'512 geschätzt statt 1'336 echt). Neu verbinden über `/connect/youtube`.
+  **Danach die alte Zeile auf `status='revoked'` setzen** — `socialConnections()` holt *alle*
+  aktiven Verbindungen ohne Sortierung, sonst wird der Kanal doppelt erhoben (einmal mit dem
+  toten Token).
+
+### Manuelle Exporte (die einzigen Handgriffe pro Monat)
+
+Drei Datenquellen haben **keine (nutzbare) API** und werden per Datei importiert. Alle drei
+Importer folgen demselben Muster: Datei in den Ordner legen, Kommando mit `--month` laufen
+lassen. Jeder Importer **zeigt vor dem Import, welche Datei er nimmt** und **warnt**, wenn
+sie weniger Tage abdeckt als der Monat hat oder den Berichtsmonat nicht im Namen trägt.
+
+| Quelle | Export | Ablageort | Kommando |
+|---|---|---|---|
+| **Bing AI Performance** | bing.com/webmasters → AI Performance → alle **drei** Reports (SearchQueries, OverviewStats, PageStats) | `storage/raw/<slug>/bing_ai/` | `import-bing-ai --client=<slug> --month=<YYYY-MM>` |
+| **LinkedIn** | linkedin.com → Analytics → Zeitraum wählen → «Export» (XLSX, mehrere Sheets) | `storage/raw/<slug>/linkedin/` | `import-linkedin --client=<slug> --month=<YYYY-MM>` |
+| **TikTok** | TikTok Studio → Analytics → Übersicht → «Daten herunterladen» (CSV) | `storage/raw/<slug>/tiktok_studio/` | `import-tiktok --client=<slug> --month=<YYYY-MM>` |
+
+**Warum diese drei manuell sind:**
+- *Bing AI* — der Report ist Beta und hat **keine API** (Microsoft plant sie «im Laufe 2026»).
+- *LinkedIn* — der Analytics-Endpoint (`organizationPageStatistics`) verlangt Scope
+  `rw_organization_admin`, das nur über das **Community-Management-Produkt** kommt: ein
+  *Vetted Product* mit App-Review (Development- → Standard-Tier inkl. Screencast, laut Doku
+  mehrere Wochen), beantragbar **nur mit einer neuen App ohne andere API-Produkte**. Bis das
+  durch ist, ist der Export der pragmatische Weg. Der Importer parst XLSX mit **ext-zip +
+  SimpleXML** — bewusst ohne PhpSpreadsheet, um für einen Import keine Suite zu ziehen.
+- *TikTok* — die Display API liefert **nur kumulierte Lifetime-Views**; der Monatswert wäre
+  eine Delta-Schätzung. Wie unzuverlässig die ist, zeigte Juli 2026: geschätzt 1'497,
+  **echt 2'564** (42 % zu tief). Ausserdem liefert die API **gar keine Interaktionen**.
+
+> **Merke:** Bing benennt seine Exporte nach dem **Download-Tag**, nicht nach dem
+> Berichtsmonat — ein Tages-Export wie `..._15.07.2026.csv` enthält `07.2026` und sieht
+> deshalb wie ein Monatsexport aus. Verlass dich auf die Tages-Abdeckungswarnung, nicht auf
+> den Dateinamen.
 
 ### Newsletter / E-Mail-Marketing (Owned Media)
 
@@ -242,7 +311,7 @@ oder eine **CTR-fundierte Schätzung** (nicht 0.1, sondern die reale Klickrate):
 OVS (Monat) = Google-Klicks + Bing-Klicks               (echte Besuche)
             + (Google-Impressions × Google-CTR)          (erwartete Besuche, CTR-fundiert)
             + GEO-Nennungen/Zitate (ChatGPT/Perplexity/AIO)  (aktiver KI-Sichtkontakt)
-            + YouTube-Views + TikTok-Views + Instagram-Views (aktiv konsumiert)
+            + YouTube- + TikTok- + Instagram-Views + LinkedIn-Impressionen (aktiv konsumiert)
             + Newsletter-Opens                            (aktiv geöffnet)
 ```
 
@@ -444,6 +513,12 @@ Alles Schweizer Domains, deutschsprachig, lokaler Fokus. Konsequenzen:
 - **LLM Mentions (fertig geparste Panels):** Für `Switzerland` (code 2756) gibt es
   Daten für **de/fr/it**, aber `available_platforms` = **nur `google`** (= AI Overview).
   → Perplexity/Gemini/ChatGPT-**Mentions**-Panels für CH gibt es NICHT.
+  **Nachverifiziert 01.08.2026:** CH+`de` hat **908'912** hinterlegte AI-Overview-Antworten
+  (fr 456'405, it 149'504) — substanziell nutzbar. Der `llm_mentions/search/live`-Endpoint
+  gibt pro Domain/Keyword **AI-Suchvolumen, echte User-Fragen, Top-Domains/-Brands, Citations**
+  ($0.10/Request + $0.001/Zeile). **Nutzen wir noch NICHT** — nur `llm_responses` ist im Code
+  (`DataForSeoGeoProvider`). Kandidat als **Ergänzung**, v.a. fürs Onboarding (reale CH-DE-Fragen
+  statt geratener GEO-Prompts). Siehe Roadmap-Punkt 5.
 - **LLM Responses (wir schicken eigene Prompts):** Modelle verfügbar für **ChatGPT**
   (GPT-5.x/4o, `web_search_supported`) und **Gemini** (3.5-flash etc.). Da wir die
   Prompts selbst auf **Deutsch** stellen, **keine Länderbeschränkung** → das ist
@@ -641,14 +716,19 @@ Immer zwei Perspektiven pro Kennzahl: **Momentaufnahme** (aktueller Stand) und
 
 ## Phasenplan
 
-**Stand:** Phasen 0–3 sowie 2.5 + 2.6 sind ✅ **fertig**. Angebunden ist die volle
-Datenerhebung: SEO-Rankings (GSC/Bing/DataForSEO), Sichtbarkeitsbreite + Suchvolumen +
-Keyword-Difficulty (DataForSEO Labs & Keywords Data), Onsite technisch (DataForSEO OnPage +
-PageSpeed/Lighthouse mit Empfehlungen + Mozilla Observatory Security), Offsite/Backlinks,
-GEO in ChatGPT/Perplexity/AI-Overview + Bing-AI/Copilot, Social via OAuth
-(YouTube/Instagram/TikTok live) und Newsletter (Sendy). Der ausführliche deutsche Report
-inkl. SVG-Charts + LLM-Executive-Summary wird pro Kunde/Monat erzeugt (openstream Juni + Juli
-live, alles unter ~1 CHF/Report).
+**Stand (August 2026):** Phasen 0–3 sowie 2.5 + 2.6 + 2.7 sind ✅ **fertig**. Angebunden ist
+die volle Datenerhebung: SEO-Rankings (GSC/Bing/DataForSEO), Sichtbarkeitsbreite +
+Suchvolumen + Keyword-Difficulty (DataForSEO Labs & Keywords Data), Onsite technisch
+(DataForSEO OnPage + PageSpeed/Lighthouse mit Empfehlungen + Mozilla Observatory Security),
+Offsite/Backlinks, GEO in ChatGPT/Perplexity/AI-Overview + Bing-AI/Copilot, Social
+(YouTube/Instagram via OAuth, TikTok/LinkedIn via Export) und Newsletter (Sendy). Der
+ausführliche deutsche Report inkl. SVG-Charts + LLM-Executive-Summary wird pro Kunde/Monat
+erzeugt (openstream Juni + Juli live, alles unter ~1 CHF/Report).
+
+> **Lehre aus dem Juli-Report:** Er war zunächst am 19.07. mitten im Monat erzeugt worden und
+> zeigte dadurch rund die Hälfte der echten Zahlen (OVS 2'209 statt 8'156). Ein Monatsreport
+> braucht einen `collect`-Lauf **am Monatsletzten** plus die drei Datei-Importe — sonst
+> stimmen die Zahlen zwar rechnerisch, beschreiben aber einen halben Monat.
 
 **Als Nächstes (Roadmap):**
 1. **Phase 4 — Versand:** `send` als Gmail-Draft (Executive Summary als Body, `.md` als Anhang)
@@ -658,7 +738,24 @@ live, alles unter ~1 CHF/Report).
 3. **Phase 5 — Automatisierung:** wöchentlicher Cron (`collect`), monatlicher Cron
    (`report` → Draft) + minimale interne Web-UI.
 4. **Phase 6 — Produktion:** Deploy auf `visibility.openstream.ch`, Server-Cron, Backups.
-5. Optional: Handlungsempfehlungs-Abschnitt über alle Bereiche, Kosten-/Fehler-Logging,
+4b. **LinkedIn-App-Review (optional, ersetzt einen manuellen Export):** Community Management
+   API beantragen (neue App ohne andere Produkte → Development-Tier → Standard-Tier mit
+   Screencast, mehrere Wochen). Danach `rw_organization_admin` + `organizationPageStatistics`
+   und ein `LinkedInProvider` analog den anderen; `import-linkedin` bleibt als Fallback.
+   Nur sinnvoll, wenn eine **Firmenseite** gemessen werden soll — der aktuelle openstream-
+   Export kommt vom persönlichen Profil, für das die Organisations-API nicht greift.
+5. **LLM Mentions API breiter nutzen (Google AI Overview, CH+de bestätigt):** Aktuell
+   nutzen wir aus der AI-Optimization-Familie nur `llm_responses` (eigene Prompts). Der
+   **`llm_mentions/search/live`**-Endpoint ist eine **Datenbank echter LLM-Antworten** —
+   für `Switzerland` + `de` sind **908'912 AI-Overview-Antworten** hinterlegt (verifiziert
+   01.08.2026, nur `platform: google`; ChatGPT bleibt US/EN). Liefert pro Domain/Keyword
+   **echtes AI-Suchvolumen, die tatsächlichen User-Fragen, Top-Domains/-Brands, Citations** —
+   spottbillig ($0.10/Request + $0.001/Zeile). **Grösster Nutzen: Onboarding** — echte
+   CH-DE-Fragen aus der DB ziehen statt GEO-Prompts zu raten (deckt „aus echten Signalen,
+   nicht geraten"). Als **Ergänzung** zu `llm_responses`, kein Ersatz. Nächster Schritt:
+   Prüf-Call `llm_mentions/search/live` mit echter Kunden-Domain (openstream/schwarzenbach),
+   dann über Integration entscheiden.
+6. Optional: Handlungsempfehlungs-Abschnitt über alle Bereiche, Kosten-/Fehler-Logging,
    quartalsweises Re-Onboarding.
 
 ### Phase 0 — Setup & Konzept ✅/🟡
@@ -764,6 +861,13 @@ Eigener Schritt **vor** der ersten Datenerhebung. Vollständig durchlaufen auf o
       Copilot/Bing-AI), als **Stichprobe** gekennzeichnet. Report degradiert sauber, wenn nur
       der Queries-Export vorliegt. Bing benennt Exporte nach dem Download-Tag → das Command
       ordnet sie über `--month` zu (Report-Typ am Dateinamen erkannt).
+      - **Herkunfts-Transparenz (August 2026 nachgezogen):** Das Command listet vor dem Import,
+        **welche Datei welchen Teil liefert** und woher sie kommt (Monats-Tag / Fallback /
+        `--file`), und **warnt**, wenn eine Datei den Berichtsmonat nicht im Namen trägt oder
+        der Overview weniger Tage abdeckt als der Monat hat. Vorher konnte ein Halbmonats-
+        Export still mit einem Voll-Monats-Overview mischen. Die Warnung fand sofort einen
+        realen Fall: für Juli existierte kein PageStats-Export, also wurde der **Juni**-Report
+        für «meistzitierte Seiten» herangezogen.
       - **Grounding Queries zusätzlich als GEO-Prompt-Saatgut** ans Onboarding (`onboard --bing-ai`).
       - Sobald Microsoft die API liefert (angekündigt «im Laufe 2026»): auf API umstellen,
         Importer als Fallback behalten.
@@ -877,7 +981,30 @@ Kundenportal). Details s. «Social via OAuth — Architektur».
       der Lifetime-Summe. **Live.** (Keine historischen Monate — Display API ist Momentaufnahme.)
 - [x] **Live getestet (DDEV):** alle drei Kanäle real verbunden, echte Zahlen in `social_metrics`.
       **Historischer Backfill:** YouTube (Analytics-Zeitraum) + Instagram (90-Tage-Insights)
-      rückwirkend abrufbar; TikTok-Juni kam aus dem TikTok-Studio-CSV-Export (API kann's nicht).
+      rückwirkend abrufbar; TikTok kommt aus dem Studio-CSV-Export (API kann's nicht).
+
+### Phase 2.7 — LinkedIn + TikTok per Export, reichere Social-Kennzahlen  ✅ (August 2026)
+- [x] **`import-linkedin`** (`LinkedInImporter`) — XLSX-Export aus LinkedIn Analytics.
+      Liest DISCOVERY (Impressionen, erreichte Mitglieder), ENGAGEMENT (Tageszeitreihe →
+      Interaktionen + Tages-Abdeckung), FOLLOWERS (Gesamt + Zuwachs) und TOP POSTS (im
+      Berichtsmonat veröffentlichte Beiträge, über beide Blöcke dedupliziert).
+      **Ohne PhpSpreadsheet**: XLSX ist ein ZIP mit XML → `ext-zip` + SimpleXML reichen,
+      hält den Stack schlank. Zellen werden über ihre Spaltenreferenz (A1/B1…) positioniert,
+      damit Leerspalten die Zuordnung nicht verschieben.
+      **Kein OAuth**, weil der Analytics-Endpoint das Community-Management-Produkt inkl.
+      App-Review verlangt (s. «Manuelle Exporte»). Wenn der Review später durch ist:
+      Provider ergänzen, Importer als Fallback behalten.
+- [x] **`import-tiktok`** (`TikTokStudioImporter`) — Studio-CSV mit echten Tageswerten;
+      überschreibt die Delta-Schätzung der Display API und liefert zusätzlich Profilaufrufe,
+      Likes, Kommentare und Shares. Deutsche **und** englische Datumsangaben («1. Juli» /
+      «1 July»); das Jahr fehlt im Export und kommt aus `--month`. Negative Kommentar-
+      Tageswerte (gelöschte Kommentare) werden auf ≥0 geklemmt.
+- [x] **Schema erweitert:** `platform`-Enum um `linkedin`; neue Spalten `monthly_posts`
+      (Quellen, die veröffentlichte Posts direkt liefern statt eines kumulativen Zählers),
+      `engagements`, `profile_views`. `SocialMetric` entsprechend erweitert.
+- [x] **Delta-Basis pro Feld statt pro Zeile** (`socialMonthly`) — behebt fehlende
+      TikTok-Views: die Juni-Zeile existierte, hatte aber `views_total` NULL, wodurch der
+      Fallback auf den Monatsanfang nie griff. Teilmonats-Deltas werden als `*` markiert.
 
 ### Phase 3 — Report-Generierung (inkl. Diagramme)  ✅ (Report + Charts + Summary live)
 - [x] Report-Datenmodell: aktueller Monat + Zeitreihe aus den wöchentlichen Datenpunkten
@@ -895,8 +1022,12 @@ Kundenportal). Details s. «Social via OAuth — Architektur».
       Media, wenn Kanäle vorhanden (datenabhängig); Summary-Fakten + System-Prompt beziehen
       die monatlichen Social-Views ein. Report-getestet (Summary griff Social eigenständig auf).
       *(Newsletter analog, sobald `NewsletterProvider` gebaut.)*
-- [x] **Report-Abschnitt «5. Social Media»** (`socialSection`): je Plattform Views (Monat) +
-      Follower, plus **Views-Gesamt-Total** über alle Plattformen. Blendet sich ohne Daten aus.
+- [x] **Report-Abschnitt «5. Social Media»** (`socialSection`): je Plattform Views (Monat),
+      **Beiträge (Monat)**, **Interaktionen** und Follower, plus Gesamt-Summen und
+      **Interaktionsrate** (Reaktionen / Views, nur über Kanäle die beides liefern).
+      Die Interaktions-Spalte erscheint nur, wenn mindestens eine Quelle sie liefert —
+      sonst stünde überall «—». Teilmonats-Werte sind mit `*` gekennzeichnet und in der
+      Legende erklärt. Blendet sich ohne Daten aus.
 - [x] **Ausführlicher `.md`-Report (Deutsch, umgesetzt)** mit Header (Titel «Visibility Report
       für X in <Region>», verlinkte Website + Social-Handles) und Abschnitten:
       OVS-Dachzahl + Zusammensetzung, Markt-Kontext CH (Donuts), Sichtbarkeits-Verlauf (ETV),
@@ -905,7 +1036,8 @@ Kundenportal). Details s. «Social via OAuth — Architektur».
       3. Offsite (Domain Rank, Backlinks, **stärkste verweisende Domains**),
       4. GEO (ChatGPT/Perplexity/AI-Overview mit **Beispiel-Anfragen + zitierten Quellen** +
          Copilot/Bing-AI mit Gesamt-Citations/meistzitierte Seiten/Top-Anfragen),
-      5. Social Media (YouTube/TikTok/Instagram: Monats-Views + Follower + Total),
+      5. Social Media (YouTube/TikTok/Instagram/LinkedIn: Monats-Views + Beiträge +
+         Interaktionen + Follower + Totals + Interaktionsrate),
       6. Newsletter (Öffnungs-/Klickrate je Ausgabe, Listen-Wachstum, Rhythmus-Hinweis).
       Momentaufnahme + Verlaufs-Diagramme (SVG aus `charts/`). Datenlücken transparent
       gekennzeichnet (z.B. Bing/TikTok ohne historischen Monat). Footer mit allen Quellen +
