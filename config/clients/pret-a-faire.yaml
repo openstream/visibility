@@ -1,0 +1,56 @@
+# pret-a-faire.ch — pret-a-faire, Susanne. WooCommerce-Shop für Strick-Sets (Wolle +
+# Anleitung), Schweiz. Angelegt 11.11.2026, Susanne hat den Sichtbarkeitsbericht am
+# 11.11.2026 zugesagt (Thread «Instagram-Feed neu verbinden und Sichtbarkeitsbericht»).
+# Keywords & GEO-Prompts werden beim Onboarding (Phase 1.5) generiert und hier befüllt.
+
+slug: pret-a-faire
+name: pret-a-faire
+domain: pret-a-faire.ch
+
+locale:
+  country: Switzerland
+  gl: ch
+  languages: [de]
+  region: null
+
+# Google Search Console — seit 06.11.2026 per Meta-Tag (Yoast) verifiziert.
+# Property-Typ und SA-Zugriff beim Onboarding per API prüfen.
+gsc:
+  property_type: url_prefix
+  site_url: "https://www.pret-a-faire.ch/"
+  verified: false
+
+geo:
+  channels:
+    chatgpt:     true
+    perplexity:  true
+    gemini:      false
+    claude:      false
+    ai_overview: true
+
+report:
+  recipient: info@pret-a-faire.ch
+  address: du              # Susanne wird geduzt
+
+# Social-Media-Kanäle (EIGENE Accounts). Instagram pret_a_faire ist ein Creator-Konto
+# (MEDIA_CREATOR) — Insights gehen ohne Umstellung auf Business, Susanne will das Konto
+# so lassen. Verbindung per OAuth über /connect/instagram?client=pret-a-faire, vorher
+# muss pret_a_faire als Instagram-Tester der Meta-App eingeladen sein (App im Dev-Modus).
+# Vimeo im Footer existiert, wird nicht mehr bespielt und nicht erhoben.
+social:
+  youtube: []
+  tiktok: []
+  instagram: ["@pret_a_faire"]
+
+competitors: []
+
+# --- Wird beim Onboarding befüllt ---
+keywords:
+  approved: false
+  approved_at: null
+  list: []
+
+geo_prompts:
+  approved: false
+  approved_at: null
+  list: []

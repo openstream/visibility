@@ -1,0 +1,7 @@
+# visibility.openstream.ch: nur die OAuth-Verbindungsseite ist öffentlich.
+# Alles ausser vorhandenen Dateien geht an den Front-Controller.
+Options -Indexes
+DirectoryIndex index.php
+RewriteEngine On
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [L]
