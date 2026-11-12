@@ -171,6 +171,12 @@ können, ohne den Report-Code anzufassen. API-Keys nur aus `.env`.
 - **Kein Live-API-Call in der Web-UI** ohne Not — teuer/langsam. UI liest aus DB;
   Erhebung läuft über CLI-Kommandos/Cron.
 - Zeitzone Europe/Zurich. Beträge/Zahlen im Report deutsch formatiert.
+- **Kunden-Anleitungen für Freigaben (Instagram-Tester, OAuth, Meta-Delegation) vorher
+  selbst durchspielen**, mit dem openstream-Konto im Browser, auf Deutsch, Desktop.
+  Erst dann verschicken, mit Direktlink statt Menüpfad und Datum der Prüfung. Anlass:
+  11.11.2026 «Einstellungen > Apps und Websites > Tester-Einladungen» an pret-a-faire,
+  Reiter nicht auffindbar. Regel allgemein: globale CLAUDE.md «Klickpfade … belegen».
+  Geprüfte Anleitung hier oder im README (Phase 6) ablegen und wiederverwenden.
 
 ## Häufige Kommandos (Zielbild, siehe README)
 
