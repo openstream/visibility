@@ -21,6 +21,9 @@ final class DataForSeoGeoProvider implements GeoProvider
         'perplexity' => ['perplexity', 'sonar', 'perplexity', 'dataforseo'],
     ];
 
+    private int $failed = 0;
+    private ?string $lastError = null;
+
     public function __construct(
         private readonly DataForSeoClient $dfs,
         private readonly MentionAnalyzer $analyzer,
@@ -40,6 +43,8 @@ final class DataForSeoGeoProvider implements GeoProvider
     {
         [$slug, $model, $aiEngine, $source] = self::CHANNELS[$this->engine];
         $out = [];
+        $this->failed = 0;
+        $this->lastError = null;
 
         foreach ($prompts as $promptId => $promptText) {
             try {
@@ -48,8 +53,15 @@ final class DataForSeoGeoProvider implements GeoProvider
                     'model_name'  => $model,
                     'web_search'  => true,
                 ]]);
+                if (($err = DataForSeoClient::taskError($res)) !== null) {
+                    throw new \RuntimeException($err);
+                }
             } catch (\Throwable $e) {
-                continue; // einzelnen Prompt überspringen, Lauf nicht abbrechen
+                // Einzelnen Prompt überspringen, Lauf nicht abbrechen. Aber mitzählen: Bis
+                // 23.11.2026 lief ein Komplettausfall still als «0 Prompts erhoben» durch.
+                $this->failed++;
+                $this->lastError = $e->getMessage();
+                continue;
             }
 
             [$text, $citations] = $this->extract($res);
@@ -66,7 +78,21 @@ final class DataForSeoGeoProvider implements GeoProvider
                 source:      $source,
             );
         }
+        if ($prompts && !$out) {
+            throw new \RuntimeException(sprintf('alle %d Prompts fehlgeschlagen: %s', count($prompts), $this->lastError));
+        }
         return $out;
+    }
+
+    /** Anzahl fehlgeschlagener Prompts im letzten collect() (für die Warnung bei Teilausfall). */
+    public function failures(): int
+    {
+        return $this->failed;
+    }
+
+    public function lastError(): ?string
+    {
+        return $this->lastError;
     }
 
     /**

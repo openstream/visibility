@@ -452,6 +452,11 @@ final class ReportBuilder
                 'erwähnungsrate_prozent' => $s['prompts'] > 0 ? round($s['mentioned'] / $s['prompts'] * 100) : 0,
             ];
         }
+        if ($geo && !isset($facts['ki_sichtbarkeit'])) {
+            $facts['ki_sichtbarkeit'] = 'ChatGPT, Perplexity und Google AI Overviews für diesen Monat nicht '
+                . 'erhoben (Erhebung ausgefallen, nicht nachholbar). Keine Aussage über deren Entwicklung '
+                . 'machen; Copilot/Bing nicht als einzigen KI-Kanal darstellen.';
+        }
 
         // Verlauf Beiträge/Views je Plattform (6 Monate): Basis für die Einordnung, ob Views
         // mit der Veröffentlichungsfrequenz zusammenhängen.
@@ -1170,8 +1175,24 @@ final class ReportBuilder
         if (array_intersect_key($labels, $summary)) {
             $md .= "| KI-Kanal | Anfragen | Erwähnt | Zitiert | Sichtbarkeit |\n|---|---:|---:|---:|---:|\n";
         } else {
-            // Nur Bing-AI-Import vorhanden (z.B. nachgeholter Monat ohne --geo): keine leere Tabelle.
-            $md .= $this->gray('ChatGPT, Perplexity und Google AI Overviews: für diesen Monat nicht erhoben.') . "\n\n";
+            // Nur Bing-AI-Import vorhanden (z.B. nachgeholter Monat ohne --geo): keine leere Tabelle,
+            // aber Grund und letzter Stand, damit die Lücke nicht wie «nicht mehr sichtbar» wirkt.
+            $md .= $this->gray('ChatGPT, Perplexity und Google AI Overviews: für diesen Monat nicht erhoben. '
+                . 'Die Erhebung ist ausgefallen, und KI-Antworten lassen sich nicht rückwirkend abfragen '
+                . '(eine Abfrage zeigt immer nur die Antwort von heute).') . "\n\n";
+            $last = $this->repo->lastGeoPeriodBefore($clientId, $period);
+            if ($last !== null) {
+                $parts = [];
+                foreach ($this->repo->geoSummary($clientId, $last) as $engine => $s) {
+                    if (isset(self::GEO_LABELS[$engine])) {
+                        $verb = $engine === 'ai_overview' ? 'zitiert' : 'erwähnt';
+                        $parts[] = self::GEO_LABELS[$engine] . " {$verb} in {$s['mentioned']} von {$s['prompts']} Anfragen";
+                    }
+                }
+                if ($parts) {
+                    $md .= 'Zuletzt gemessen im ' . $this->monthLabel($last) . ': ' . implode(', ', $parts) . ".\n\n";
+                }
+            }
         }
         $rateSummary = [];
         foreach ($labels as $engine => $label) {

@@ -488,6 +488,18 @@ final class ClientRepository
      * wie oft erwähnt/zitiert.
      * @return array<string,array{prompts:int,mentioned:int,cited:int}>
      */
+    /** Letzter Monat (YYYY-MM) VOR $period mit Prompt-Kanälen (ohne bing_ai), oder null. */
+    public function lastGeoPeriodBefore(int $clientId, string $period): ?string
+    {
+        $stmt = $this->db->prepare(
+            "SELECT DATE_FORMAT(MAX(measured_at), '%Y-%m') FROM ai_mentions
+             WHERE client_id = ? AND engine <> 'bing_ai' AND measured_at < ?"
+        );
+        $stmt->execute([$clientId, $period . '-01']);
+        $p = $stmt->fetchColumn();
+        return $p ?: null;
+    }
+
     public function geoSummary(int $clientId, string $period): array
     {
         [$start, $end] = $this->monthRange($period);

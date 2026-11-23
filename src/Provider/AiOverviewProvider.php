@@ -17,6 +17,9 @@ final class AiOverviewProvider
 {
     private const LOCATION_CH = 2756;
 
+    private int $failed = 0;
+    private ?string $lastError = null;
+
     public function __construct(
         private readonly DataForSeoClient $dfs,
         private readonly string $domain,
@@ -31,6 +34,8 @@ final class AiOverviewProvider
     {
         $needle = $this->domainNeedle($this->domain);
         $out = [];
+        $failed = 0;
+        $lastError = null;
 
         foreach ($keywords as $keywordId => $keyword) {
             try {
@@ -40,7 +45,12 @@ final class AiOverviewProvider
                     'location_code'          => self::LOCATION_CH,
                     'load_async_ai_overview' => true,
                 ]]);
+                if (($err = DataForSeoClient::taskError($res)) !== null) {
+                    throw new \RuntimeException($err);
+                }
             } catch (\Throwable $e) {
+                $failed++;
+                $lastError = $e->getMessage();
                 continue;
             }
 
@@ -71,7 +81,25 @@ final class AiOverviewProvider
                 source:      'dataforseo_serp',
             );
         }
+        // Keywords ohne AI Overview liefern bewusst kein Ergebnis, 0 Treffer kann also echt
+        // sein. Ein Ausfall ist es erst, wenn JEDE Abfrage fehlschlug.
+        if ($keywords && $failed === count($keywords)) {
+            throw new \RuntimeException(sprintf('alle %d Abfragen fehlgeschlagen: %s', $failed, $lastError));
+        }
+        $this->failed = $failed;
+        $this->lastError = $lastError;
         return $out;
+    }
+
+    /** Anzahl fehlgeschlagener Abfragen im letzten collect() (Teilausfall, Ergebnis bleibt). */
+    public function failures(): int
+    {
+        return $this->failed;
+    }
+
+    public function lastError(): ?string
+    {
+        return $this->lastError;
     }
 
     /**

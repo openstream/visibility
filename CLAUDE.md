@@ -206,6 +206,10 @@ ddev exec php bin/console send    --client=<slug> --month=2026-07 [--dry-run]
   alte Datei liegt — nicht als «Cache» oder «kein Effekt» fehldeuten.
 - **Historische `collect`-Läufe:** Bing WMT und DataForSEO-SERP werden bewusst übersprungen
   (liefern nur den aktuellen Stand). Der Report nutzt dafür die Wochenstände aus dem Monat.
+- **GEO (ChatGPT/Perplexity/AI Overview via DataForSEO) ist nicht nachholbar:** Eine Abfrage
+  zeigt immer die Antwort von heute. Fällt der Monatslauf aus, fehlt der Monat (so Sep/Okt 2026).
+  Der Monatsmodus des launchd-Skripts setzt darum bei jeder collect-WARNING den Stamp nicht und
+  versucht es am 1.–3. erneut; der Montagslauf meldet einen fehlenden Abschluss.
 - **Datei-Importe prüfen ihre Herkunft selbst:** Sie melden, welche Datei sie nehmen, und
   warnen bei Teilmonaten oder falschem Monat im Namen. Diese Warnungen ernst nehmen.
 

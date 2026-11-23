@@ -79,6 +79,24 @@ final class CollectCommand extends Command
         $io->title("Collect: {$slug} — {$measuredAt}");
         $io->text(count($keywords) . ' freigegebene Keywords.');
 
+        // DataForSEO-Guthaben vor den kostenpflichtigen Kanälen prüfen. Ein Monatslauf braucht
+        // rund $1.40 je Kunde; leeres Guthaben liesse sonst jede Abfrage einzeln scheitern.
+        $paid = array_filter(['serp', 'geo', 'onsite', 'offsite', 'labs'], fn($o) => $input->getOption($o));
+        if ($paid) {
+            try {
+                $balance = (new DataForSeoClient())->balance();
+                if ($balance === null) {
+                    $io->warning('DataForSEO-Guthaben nicht lesbar.');
+                } elseif ($balance < 5) {
+                    $io->warning(sprintf('DataForSEO-Guthaben tief: $%.2f — aufladen, sonst fehlen GEO/SERP/Onsite.', $balance));
+                } else {
+                    $io->text(sprintf('DataForSEO-Guthaben: $%.2f', $balance));
+                }
+            } catch (\Throwable $e) {
+                $io->warning('DataForSEO-Guthaben nicht prüfbar: ' . $e->getMessage());
+            }
+        }
+
         // Historischer Monat? (--date liegt in einem abgeschlossenen früheren Monat) → GSC-
         // Keyword-Positionen für genau diesen Monat rückwirkend holen (statt der letzten 28
         // Tage). Bing WMT kann das nicht (GetQueryStats liefert keinen wählbaren Bereich).
@@ -178,6 +196,10 @@ final class CollectCommand extends Command
                         $mentionedCount = count(array_filter($mentions, static fn($m) => $m->mentioned));
                         $io->success(sprintf('%s: %d Prompts erhoben, in %d erwähnt.', $p->name(), $n, $mentionedCount));
                         $total += $n;
+                        if ($p->failures() > 0) {
+                            $io->warning(sprintf('%s: %d von %d Prompts fehlgeschlagen (Ergebnis unvollständig): %s',
+                                $p->name(), $p->failures(), count($prompts), $p->lastError()));
+                        }
                     } catch (\Throwable $e) {
                         $io->warning($p->name() . ' fehlgeschlagen: ' . $e->getMessage());
                     }
@@ -200,6 +222,10 @@ final class CollectCommand extends Command
                             $citedCount = count(array_filter($mentions, static fn($m) => $m->cited));
                             $io->success(sprintf('ai_overview: %d Keywords mit AI Overview, Domain in %d zitiert.', $n, $citedCount));
                             $total += $n;
+                            if ($aio->failures() > 0) {
+                                $io->warning(sprintf('ai_overview: %d von %d Abfragen fehlgeschlagen (Ergebnis unvollständig): %s',
+                                    $aio->failures(), count($kw), $aio->lastError()));
+                            }
                         } catch (\Throwable $e) {
                             $io->warning('ai_overview fehlgeschlagen: ' . $e->getMessage());
                         }

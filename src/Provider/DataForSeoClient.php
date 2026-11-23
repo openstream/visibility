@@ -25,8 +25,12 @@ final class DataForSeoClient
     private Client $http;
     private float $spent = 0.0;
 
-    public function __construct(?string $login = null, ?string $password = null)
+    public function __construct(?string $login = null, ?string $password = null, ?Client $http = null)
     {
+        if ($http !== null) { // Tests: vorbereiteter Client (MockHandler)
+            $this->http = $http;
+            return;
+        }
         $app = App::get();
         $login ??= $app->env('DATAFORSEO_LOGIN');
         $password ??= $app->env('DATAFORSEO_PASSWORD');
@@ -103,6 +107,29 @@ final class DataForSeoClient
                 "DataForSEO {$endpoint}: {$code} — " . ($data['status_message'] ?? 'unbekannter Fehler')
             );
         }
+    }
+
+    /**
+     * Fehler des ersten Tasks (status_code >= 40000) oder null. Wichtig: Ein Task-Fehler kommt
+     * mit HTTP 200 und Top-Level 20000 zurück (z. B. leeres Guthaben). Ungeprüft würde daraus
+     * eine leere Antwort und damit ein falsches «nicht erwähnt».
+     */
+    public static function taskError(array $res): ?string
+    {
+        $task = $res['tasks'][0] ?? null;
+        if ($task === null) {
+            return 'Antwort ohne Task';
+        }
+        $code = (int) ($task['status_code'] ?? 20000);
+        return $code >= 40000 ? "{$code} — " . ($task['status_message'] ?? 'unbekannter Fehler') : null;
+    }
+
+    /** Aktuelles Guthaben in USD (appendix/user_data), null wenn nicht lesbar. */
+    public function balance(): ?float
+    {
+        $res = $this->get('appendix/user_data');
+        $b = $res['tasks'][0]['result'][0]['money']['balance'] ?? null;
+        return is_numeric($b) ? (float) $b : null;
     }
 
     /** Summe der bisher in dieser Instanz angefallenen API-Kosten (USD). */
