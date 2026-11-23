@@ -42,6 +42,10 @@ M=2026-07; LAST=2026-07-31          # Berichtsmonat + sein letzter Tag
 #    collect GSC rückwirkend für genau diesen Monat.
 ddev exec php bin/console collect --client=<slug> --date=$LAST \
   --serp --geo --onsite --offsite --labs --pagespeed --security --social --newsletter
+# 1b. Google-Sichtbarkeitsverlauf (Labs-Historie, ~$0.14). Holt 12 Monate in EINEM Abruf —
+#     DataForSEO hat die ETV-Skala schon geändert, Zeilen aus verschiedenen Abrufen passen
+#     nicht zusammen (Juli 2026: 421 im Juli-, 158 im November-Abruf).
+ddev exec php bin/console backfill --client=<slug>
 # 2. Manuelle Exporte importieren (s. «Manuelle Exporte» — Dateien vorher ablegen)
 ddev exec php bin/console import-bing-ai  --client=<slug> --month=$M
 ddev exec php bin/console import-linkedin --client=<slug> --month=$M
@@ -290,47 +294,40 @@ Secrets aus dem Repo bleiben und pro Kunde getrennte Accounts möglich sind.
   Zeitreihe (Öffnungs-/Klickrate über die Ausgaben, Listen-Wachstum). Kunden ohne
   Newsletter: Abschnitt sauber ausblenden.
 
-### Openstream Visibility Score (OVS) — eine plattformübergreifende Zahl
+### Sichtbarkeit im Überblick: Reichweite + aktive Kontakte (ersetzt den OVS)
 
-Ziel: **eine** monatliche Kennzahl, die auf einen Blick vermittelt, wie sichtbar das
-Unternehmen online war — über Website, KI-Antworten, Social und Newsletter hinweg.
+Seit 20.11.2026 zeigt der Report **zwei** Monatszahlen mit je einer sauberen Einheit, plus
+GEO als Quote. Code: `Report\VisibilityScore` (rein, unit-getestet), Abschnitt
+«Sichtbarkeit im Überblick».
 
-**Das methodische Problem (bewusst gelöst):** GSC-Impressions, YouTube-Views und Klicks
-sind NICHT dasselbe. Eine Impression (Seite erschien irgendwo im Suchergebnis, oft
-ungesehen) mit einem Video-View (jemand hat aktiv gestartet) zu addieren, erzeugt eine
-Scheinzahl, die von den riesigen Impression-Zahlen dominiert wird und «flüchtig erschienen»
-mit «aktiv konsumiert» vermischt. Willkürliche Gewichte (Impression = 0.1 o.ä.) wären
-Marketing-Theater.
+| Zahl | Frage | Kanäle |
+|---|---|---|
+| **Reichweite** (Einblendungen) | Wie oft wurde das Unternehmen angezeigt? | Google-Impressionen, Zitierungen in Copilot/Bing-KI, Social-Views, Newsletter zugestellt |
+| **Aktive Kontakte** (Handlungen) | Wie oft hat ein Mensch gehandelt? | Website-Besuche aus Google/Bing, Social-Interaktionen (Likes, Kommentare, Shares), Profilaufrufe, Newsletter-Leser mit Klick |
+| **KI-Sichtbarkeit** (Quote) | Nennt ein KI-Assistent das Unternehmen? | Anteil unserer GEO-Testfragen je Assistent, nicht addiert |
 
-**Lösung — OVS misst «aktive Sichtkontakte» (angelehnt an die ETV-Logik):** jeder Kanal
-wird auf dieselbe ehrliche Einheit reduziert — *ein Mensch hat den Content aktiv
-konsumiert*. Keine erfundenen Gewichte; jede Komponente ist entweder eine **echte Aktion**
-oder eine **CTR-fundierte Schätzung** (nicht 0.1, sondern die reale Klickrate):
+- **Keine Gewichte.** Ein Klick ist nicht «10 Views wert»; solche Faktoren wären gegriffen.
+- **Nicht erhoben ≠ 0.** Ein Kanal ohne Daten ist `null` und erscheint als «–». Die
+  Veränderung zum Vormonat rechnet nur über Kanäle, die in beiden Monaten erhoben wurden,
+  und nennt die fehlenden (sonst sähe ein Collect-Ausfall wie ein Einbruch aus).
+- **Newsletter:** Reichweite = zugestellte Exemplare, aktive Kontakte = Leser mit Klick.
+  Öffnungen zählen nicht (Apple Mail Privacy Protection öffnet selbst). Klicks kommen
+  bereinigt aus Sendy: `campaign-summary.php` auf dem Sendy-Host liefert seit 23.11.2026
+  `human_clickers` (wer 5+ verschiedene Links klickt, gilt als Mail-Scanner; kalibriert an
+  #74 bis #78). Vorher meldete Sendy alle Klicks (#77: 711 Klicks bei 330 Öffnungen, bereinigt
+  26 Leser). Die Newsletter-Tabelle blendet Klickraten mit mehr Klicks als Öffnungen
+  weiterhin aus (Schutz für Provider ohne Bereinigung).
+- **Speicher:** `visibility_score.reach` / `.active`, Kanäle als JSON in `components`
+  (`score` = Reichweite, Altbestand). Zwei Verlaufs-Charts (`trend-reach`, `trend-active`),
+  weil die Reichweite ~100× grösser ist.
 
-```
-OVS (Monat) = Google-Klicks + Bing-Klicks               (echte Besuche)
-            + (Google-Impressions × Google-CTR)          (erwartete Besuche, CTR-fundiert)
-            + GEO-Nennungen/Zitate (ChatGPT/Perplexity/AIO)  (aktiver KI-Sichtkontakt)
-            + YouTube- + TikTok- + Instagram-Views + LinkedIn-Impressionen (aktiv konsumiert)
-            + Newsletter-Opens                            (aktiv geöffnet)
-```
-
-- **Warum das ehrlich ist:** Impressions werden mit der *tatsächlichen* CTR gewichtet
-  (dieselbe Grösse, die ETV nutzt), nicht mit einem gegriffenen Faktor. Damit fliesst eine
-  Impression exakt mit ihrem realen Erwartungswert ein (~0,003 Besuche bei 0,3 % CTR), statt
-  33× überbewertet. Social-Views/Klicks/Opens sind bereits echte Aktionen (Faktor 1).
-- **Report-Darstellung (transparent):** Der Report zeigt den OVS als eine Zahl PLUS die
-  **offene Zusammensetzung** — welcher Kanal wie viele Kontakte beitrug + die verwendete
-  Formel/CTR. Kein Blackbox-Score; der Kunde kann es nachvollziehen.
-- **Bezug zu ETV:** ETV bleibt die kanalspezifische Google-Trend-Kennzahl (in «Traffic-Wert»).
-  OVS ist die kanalübergreifende Dach-Kennzahl (in «Kontakten»). ETV speist die
-  Google-Komponente konzeptionell, ersetzt sie aber nicht.
-- **Zeitreihe:** OVS je Monat → eigener Trend-Chart (steigt die Gesamt-Sichtbarkeit?).
-
-> **Offen (beim Bau zu entscheiden):** Behandlung von GEO-Nennungen (1 Kontakt je Nennung?
-> ohne Reichweitenschätzung), Newsletter-Opens vs. -Klicks, und ob Bing-Impressions
-> mangels CTR-Daten mitzählen. Formel im Code zentral + dokumentiert, damit sie
-> nachvollziehbar bleibt und angepasst werden kann.
+**Warum der OVS (Juli bis November 2026) verworfen wurde:** Er addierte Dinge, die nicht
+dasselbe messen. Social-Views zählen beim Videostart inkl. Autoplay (TikTok, Reels, seit
+03/2025 auch YouTube Shorts), LinkedIn lieferte Impressionen, Newsletter-Öffnungen sind
+teils maschinell, KI-Nennungen zählten unsere Testfragen statt Menschen (×2 gewichtet),
+und «Impressionen × Klickrate» ergab schlicht nochmals die Klicks (Google doppelt). Social
+machte so ~90 % der Zahl aus; −46 % im Oktober 2026 hiess eigentlich «2 statt 13
+LinkedIn-Beiträge». Die Reports Juni bis August 2026 enthalten noch den OVS-Text.
 
 ---
 
@@ -1055,9 +1052,22 @@ Kundenportal). Details s. «Social via OAuth — Architektur».
       der Betreiber gibt frei. (Gmail-MCP für Draft-Erstellung ist verfügbar.)
 
 ### Phase 5 — Automatisierung & Web-UI
-- [ ] **Wöchentlicher Cron:** `collect` je Kunde (füllt die Zeitreihe).
-- [ ] **Monatlicher Cron:** `report` → Charts erzeugen → Gmail-Draft →
-      Benachrichtigung an den Betreiber zur Freigabe.
+- [x] **Wöchentlicher Cron:** `collect` je Kunde (füllt die Zeitreihe) — als macOS-LaunchAgent
+      `ch.openstream.visibility-collect` (Montag 09:00), Skript
+      `~/Library/Scripts/openstream/visibility-collect.sh`, Log
+      `~/Library/Logs/visibility-collect.log`. Erhebt die **Gratis-Kanäle** (GSC + Bing WMT +
+      `--social --newsletter`; `--social` wöchentlich, sonst läuft das 60-Tage-Instagram-Token
+      ab). Startet OrbStack/DDEV selbst (Prüfung per `ddev exec true`, `ddev describe` meldet
+      auch bei beendetem Web-Container Erfolg: Ausfall 14.09.–26.10.2026) und schickt bei
+      Fehler, 0 Messwerten oder abgelaufenem OAuth eine macOS-Mitteilung. Neue Kunden in der
+      `CLIENTS`-Zeile des Skripts ergänzen. `ddev` ist absolut verdrahtet, weil launchd nur
+      `/usr/bin:/bin:/usr/sbin:/sbin` mitgibt. Status: `launchctl list | grep visibility`.
+- [x] **Monatlicher Abschluss (Erhebung):** LaunchAgent `ch.openstream.visibility-monthly`
+      ruft dasselbe Skript mit `monthly` auf (Tag 28–31 und 1–3, 18:00). Es läuft am
+      Monatsletzten mit allen kostenpflichtigen Flags + `backfill` (~$1.30/Kunde), holt einen
+      verpassten Termin am 1.–3. nach (dann ohne SERP/Bing WMT) und merkt sich den Monat in
+      `~/Library/Logs/visibility-monthly.stamp`. Danach Mitteilung: Exporte ablegen.
+- [ ] **Monatlicher Cron, Rest:** Datei-Importe + `report` → Gmail-Draft → Freigabe (noch von Hand).
 - [ ] Minimal-Web-UI (nur intern, kein Kundenzugang): Kundenliste, letzte Reports ansehen,
       **interaktive Chart.js-Diagramme** (Momentaufnahme + Verlauf), Report manuell
       auslösen/versenden. Liest aus DB, keine Live-API-Calls.

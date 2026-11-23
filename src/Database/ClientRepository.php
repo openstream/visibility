@@ -1140,36 +1140,47 @@ final class ClientRepository
     }
 
     /**
-     * Speichert den OVS eines Monats (idempotent pro Monat) samt Zusammensetzung.
-     * @param array<string,int> $components
+     * Speichert Reichweite + aktive Kontakte eines Monats (idempotent pro Monat) samt Kanälen.
+     * score (Altbestand, NOT NULL) trägt die Reichweite.
+     * @param array{reach:?int, active:?int, reach_components:array<string,?int>, active_components:array<string,?int>} $v
      */
-    public function saveVisibilityScore(int $clientId, string $period, int $score, array $components): void
+    public function saveVisibilityScore(int $clientId, string $period, array $v): void
     {
         $this->db->prepare(
-            'INSERT INTO visibility_score (client_id, period, score, components)
-             VALUES (:cid, :period, :score, :components)
-             ON DUPLICATE KEY UPDATE score=VALUES(score), components=VALUES(components)'
+            'INSERT INTO visibility_score (client_id, period, score, reach, active, components)
+             VALUES (:cid, :period, :score, :reach, :active, :components)
+             ON DUPLICATE KEY UPDATE score=VALUES(score), reach=VALUES(reach),
+               active=VALUES(active), components=VALUES(components)'
         )->execute([
-            'cid' => $clientId, 'period' => $period, 'score' => $score,
-            'components' => $this->json($components),
+            'cid' => $clientId, 'period' => $period, 'score' => $v['reach'] ?? 0,
+            'reach' => $v['reach'], 'active' => $v['active'],
+            'components' => $this->json(['reach' => $v['reach_components'], 'active' => $v['active_components']]),
         ]);
     }
 
     /**
-     * OVS-Zeitreihe (chronologisch, bis einschliesslich $period) für den Trend-Chart.
-     * @return array<int,array{period:string,score:int}>
+     * Zeitreihe Reichweite/aktive Kontakte (chronologisch, bis einschliesslich $period).
+     * Monate aus der OVS-Zeit (vor 20.11.2026, reach NULL) fallen weg: anderes Mass.
+     * @return array<int,array{period:string, reach:?int, active:?int, reach_components:array<string,?int>, active_components:array<string,?int>}>
      */
     public function visibilityScoreHistory(int $clientId, string $period): array
     {
         $stmt = $this->db->prepare(
-            'SELECT period, score FROM visibility_score
-             WHERE client_id = ? AND period <= ? ORDER BY period ASC'
+            'SELECT period, reach, active, components FROM visibility_score
+             WHERE client_id = ? AND period <= ? AND (reach IS NOT NULL OR active IS NOT NULL)
+             ORDER BY period ASC'
         );
         $stmt->execute([$clientId, $period]);
-        return array_map(
-            static fn($r) => ['period' => (string) $r['period'], 'score' => (int) $r['score']],
-            $stmt->fetchAll()
-        );
+        return array_map(static function ($r) {
+            $c = json_decode((string) ($r['components'] ?? '{}'), true) ?: [];
+            return [
+                'period'            => (string) $r['period'],
+                'reach'             => $r['reach'] !== null ? (int) $r['reach'] : null,
+                'active'            => $r['active'] !== null ? (int) $r['active'] : null,
+                'reach_components'  => $c['reach'] ?? [],
+                'active_components' => $c['active'] ?? [],
+            ];
+        }, $stmt->fetchAll());
     }
 
     /**
@@ -1205,11 +1216,14 @@ final class ClientRepository
 
     /**
      * Newsletter-Kampagnen für den Report (bis einschliesslich Berichtsmonat, jüngste zuerst).
+     * $onlyMonth: nur im Berichtsmonat verschickte (für den OVS, sonst zählt eine Ausgabe
+     * in jedem Folgemonat erneut).
      * @return array<int,array<string,mixed>>
      */
-    public function newsletterCampaigns(int $clientId, string $period, int $limit = 6): array
+    public function newsletterCampaigns(int $clientId, string $period, int $limit = 6, bool $onlyMonth = false): array
     {
-        [, $end] = $this->monthRange($period);
+        [$start, $end] = $this->monthRange($period);
+        $from = $onlyMonth ? $start : '0000-01-01';
         // Nur echte Versände: reine Listen-Snapshots (campaign_ref 'list-…') und
         // Test-/Teilversände mit sehr wenigen Empfängern (< 10) ausschliessen — sonst
         // erscheinen absurde Raten (>100 %) und leere Zeilen im Report.
@@ -1217,13 +1231,13 @@ final class ClientRepository
             "SELECT campaign_ref, subject, sent_at, recipients, opens, clicks, bounces,
                     unsubscribes, list_size, provider
              FROM newsletter_stats
-             WHERE client_id = ? AND sent_at IS NOT NULL AND sent_at <= ?
+             WHERE client_id = ? AND sent_at IS NOT NULL AND sent_at BETWEEN ? AND ?
                AND campaign_ref NOT LIKE 'list-%'
                AND (recipients IS NULL OR recipients >= 10)
              ORDER BY sent_at DESC, id DESC
              LIMIT {$limit}"
         );
-        $stmt->execute([$clientId, $end]);
+        $stmt->execute([$clientId, $from, $end]);
         return $stmt->fetchAll();
     }
 

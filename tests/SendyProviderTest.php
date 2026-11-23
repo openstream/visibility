@@ -17,7 +17,9 @@ final class SendyProviderTest extends TestCase
             'sent_iso' => '2026-07-02T20:00:03+02:00',
             'recipients' => 841,
         ];
-        $summary = ['sent' => 841, 'unique_opens' => 310, 'clicks' => 117, 'unsubscribes' => 1];
+        // clicks (inkl. Scanner) wird ignoriert, massgeblich sind die menschlichen Klicker.
+        $summary = ['sent' => 841, 'unique_opens' => 310, 'clicks' => 117, 'unique_clickers' => 19,
+            'human_clickers' => 11, 'unsubscribes' => 1];
 
         $s = SendyProvider::toStat($listRow, $summary, 841);
         $this->assertSame('31', $s->campaignRef);
@@ -25,13 +27,13 @@ final class SendyProviderTest extends TestCase
         $this->assertSame('2026-07-02', $s->sentAt);
         $this->assertSame(841, $s->recipients);
         $this->assertSame(310, $s->opens);
-        $this->assertSame(117, $s->clicks);
+        $this->assertSame(11, $s->clicks);
         $this->assertSame(1, $s->unsubscribes);
         $this->assertSame(841, $s->listSize);
         $this->assertSame('sendy', $s->provider);
-        // Raten aus den echten Zahlen: 310/841 = 36.9 %, 117/841 = 13.9 %
+        // Raten aus den echten Zahlen: 310/841 = 36.9 %, 11/841 = 1.3 % (menschliche Klicker)
         $this->assertSame(36.9, $s->openRate());
-        $this->assertSame(13.9, $s->clickRate());
+        $this->assertSame(1.3, $s->clickRate());
     }
 
     public function testCleanLabelStripsTrailingTimestamp(): void
@@ -54,5 +56,12 @@ final class SendyProviderTest extends TestCase
         $this->assertSame(847, $s->recipients);             // to_send, wenn keine summary.sent
         $this->assertNull($s->opens);                        // ohne Summary keine Opens
         $this->assertNull($s->listSize);
+    }
+
+    public function testOldEndpointWithoutHumanClickersGivesNoClicks(): void
+    {
+        $s = SendyProvider::toStat(['campaign_id' => 1, 'label' => 'x', 'sent_iso' => '2026-09-03'],
+            ['sent' => 1005, 'unique_opens' => 330, 'clicks' => 711], null);
+        $this->assertNull($s->clicks);
     }
 }

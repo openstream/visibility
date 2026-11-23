@@ -7,8 +7,10 @@ namespace Openstream\Visibility\Chart;
 use Symfony\Component\Yaml\Yaml;
 
 /**
- * Erzeugt die Report-Diagramme als SVG-Dateien unter `<reportDir>/charts/` und
- * liefert die relative Markdown-Einbettung zurück (`![Alt](charts/x.svg)`).
+ * Erzeugt die Report-Diagramme als SVG-Dateien unter `<reportDir>/charts/<period>/` und
+ * liefert die relative Markdown-Einbettung zurück (`![Alt](charts/<period>/x.svg)`).
+ * Ein Ordner je Berichtsmonat: Mit einem gemeinsamen charts/ überschrieb jeder Lauf die
+ * Diagramme der älteren Reports (Sep/Okt 2026 zeigten dieselben Grafiken).
  *
  * Bewusst als eigener Layer neben dem ReportBuilder: der Builder liefert die
  * Daten (aus dem Repository), diese Klasse macht daraus Bilder. So bleibt der
@@ -22,12 +24,17 @@ final class ReportCharts
 {
     private SvgChart $svg;
     private string $chartsDir;
+    private string $relDir;
 
-    /** @param string $reportDir Verzeichnis des .md-Reports (charts/ liegt darunter) */
-    public function __construct(private readonly string $reportDir)
+    /**
+     * @param string $reportDir Verzeichnis des .md-Reports (charts/ liegt darunter)
+     * @param string $period    Berichtsmonat YYYY-MM (eigener Unterordner)
+     */
+    public function __construct(private readonly string $reportDir, string $period)
     {
         $this->svg = new SvgChart();
-        $this->chartsDir = rtrim($reportDir, '/') . '/charts';
+        $this->relDir = "charts/{$period}";
+        $this->chartsDir = rtrim($reportDir, '/') . '/' . $this->relDir;
     }
 
     /**
@@ -47,19 +54,25 @@ final class ReportCharts
     }
 
     /**
-     * Zeitreihe: Openstream Visibility Score (aktive Sichtkontakte) je Monat.
-     * @param array<int,array{period:string,score:int}> $history
+     * Zeitreihe Reichweite bzw. aktive Kontakte je Monat (eigener Chart je Grösse: Die
+     * Reichweite ist rund 100-mal grösser, eine gemeinsame Achse würde die Kontakte plätten).
+     * Monate ohne Wert fallen weg.
+     * @param array<int,array{period:string, reach:?int, active:?int}> $history
+     * @param string $key 'reach' | 'active'
      */
-    public function ovsTrend(array $history): string
+    public function scoreTrend(array $history, string $key): string
     {
+        $history = array_values(array_filter($history, static fn($r) => ($r[$key] ?? null) !== null));
         if (count($history) < 2) {
             return '';
         }
         $labels = array_map(fn($r) => $this->monthShort((string) $r['period']), $history);
-        $values = array_map(static fn($r) => (float) $r['score'], $history);
+        $values = array_map(static fn($r) => (float) $r[$key], $history);
 
-        $svg = $this->svg->line($labels, $values, 'Sichtbarkeits-Score (aktive Sichtkontakte) je Monat');
-        return $this->write('ovs-trend', $svg, 'OVS-Verlauf je Monat');
+        [$title, $alt] = $key === 'reach'
+            ? ['Reichweite (Einblendungen) je Monat', 'Verlauf Reichweite']
+            : ['Aktive Kontakte (Handlungen) je Monat', 'Verlauf aktive Kontakte'];
+        return $this->write("trend-{$key}", $this->svg->line($labels, $values, $title), $alt);
     }
 
     /**
@@ -157,7 +170,7 @@ final class ReportCharts
             mkdir($this->chartsDir, 0775, true);
         }
         file_put_contents("{$this->chartsDir}/{$name}.svg", $svg);
-        return sprintf("![%s](charts/%s.svg)\n\n", $alt, $name);
+        return sprintf("![%s](%s/%s.svg)\n\n", $alt, $this->relDir, $name);
     }
 
     private function monthShort(string $period): string

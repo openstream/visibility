@@ -13,7 +13,7 @@ use GuzzleHttp\Client;
  * Report-Daten aus Sendys DB als JSON ausliefert (localhost-DB-Zugriff, per API-Key geschützt):
  *
  *   - `campaigns-list.php`   → letzte Kampagnen (id, label, sent_iso, recipients)
- *   - `campaign-summary.php` → sent, unique_opens, clicks, unsubscribes je Kampagne
+ *   - `campaign-summary.php` → sent, unique_opens, human_clickers, unsubscribes je Kampagne
  *
  * Zusätzlich liefert die offizielle `active-subscriber-count.php` die aktuelle
  * Listengrösse (Listen-Wachstum). .env je Kunde: SENDY_API_KEY_<SLUG>, SENDY_URL_<SLUG>.
@@ -83,7 +83,9 @@ final class SendyProvider implements NewsletterProvider
             sentAt:       $sentAt,
             recipients:   $recipients !== null ? (int) $recipients : null,
             opens:        isset($summary['unique_opens']) ? (int) $summary['unique_opens'] : null,
-            clicks:       isset($summary['clicks']) ? (int) $summary['clicks'] : null,
+            // Menschliche Klicker (ohne Mail-Scanner, s. campaign-summary.php auf dem Sendy-Host),
+            // sonst null: Das alte «clicks» zählte jeden Klick inkl. Scanner (#77: 711 bei 330 Öffnungen).
+            clicks:       isset($summary['human_clickers']) ? (int) $summary['human_clickers'] : null,
             bounces:      isset($summary['bounces']) ? (int) $summary['bounces'] : null,
             unsubscribes: isset($summary['unsubscribes']) ? (int) $summary['unsubscribes'] : null,
             listSize:     $listSize,

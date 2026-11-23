@@ -41,7 +41,7 @@ final class YouTubeAnalyticsProvider implements ConnectedSocialProvider
                 'ids'        => 'channel==MINE',
                 'startDate'  => $start,
                 'endDate'    => $measuredAt,
-                'metrics'    => 'views,subscribersGained,subscribersLost',
+                'metrics'    => 'views,subscribersGained,subscribersLost,likes,comments,shares',
             ],
         ]);
         $data = json_decode((string) $res->getBody(), true);
@@ -53,6 +53,8 @@ final class YouTubeAnalyticsProvider implements ConnectedSocialProvider
         $views = (int) ($row[0] ?? 0);
         $gained = (int) ($row[1] ?? 0);
         $lost = (int) ($row[2] ?? 0);
+        // Interaktionen im Monat (für «Aktive Kontakte» im Report), wie bei TikTok/LinkedIn.
+        $engagements = (int) ($row[3] ?? 0) + (int) ($row[4] ?? 0) + (int) ($row[5] ?? 0);
 
         return [new SocialMetric(
             platform:     'youtube',
@@ -62,6 +64,7 @@ final class YouTubeAnalyticsProvider implements ConnectedSocialProvider
             postsTotal:   null,
             source:       'youtube_analytics',
             monthlyViews: $views,
+            engagements:  $engagements,
         )];
     }
 }

@@ -17,6 +17,10 @@ use Symfony\Component\Yaml\Yaml;
  */
 final class ReportBuilder
 {
+    /** Prompt-basierte GEO-Kanäle (mit Nennungsquote). Bing-AI fehlt bewusst: keine Quote. */
+    private const GEO_LABELS = ['chatgpt' => 'ChatGPT', 'gemini' => 'Gemini', 'claude' => 'Claude',
+        'perplexity' => 'Perplexity', 'ai_overview' => 'Google AI Overview'];
+
     private const ENGINE_LABEL = ['google' => 'Google', 'bing' => 'Bing'];
 
     /**
@@ -49,7 +53,7 @@ final class ReportBuilder
         $gscDist = $this->gscDistribution($cfg, $period);
 
         // OVS zuerst berechnen + speichern (Dach-Zahl; die Summary/der Abschnitt nutzen ihn).
-        $ovs = $this->computeAndStoreOvs($clientId, $period, $gscTotals);
+        $ovs = $this->computeAndStoreOvs($clientId, $period, $gscTotals, $cfg);
 
         // Detail-Abschnitte zuerst bauen (die Summary fasst deren Zahlen zusammen).
         $sections  = $this->ovsSection($clientId, $period, $ovs);
@@ -303,8 +307,11 @@ final class ReportBuilder
             . 'Falls Social-Media-Daten geliefert werden (social_media/social_views_gesamt): '
             . 'erwähne die Social-Sichtbarkeit kurz (monatliche Views je Kanal bzw. gesamt) als '
             . 'eigenen Aspekt der Unternehmens-Sichtbarkeit. Wenn keine Social-Daten da sind, lass es weg. '
-            . 'Falls ein Sichtbarkeits-Score (sichtbarkeits_score_ovs) geliefert wird: nenne ihn im '
-            . 'ERSTEN Bullet als Gesamt-Kennzahl („aktive Sichtkontakte über alle Kanäle") inkl. Trend. '
+            . 'Falls sichtbarkeit_gesamt geliefert wird: nenne im ERSTEN Bullet Reichweite '
+            . '(Einblendungen) UND aktive Kontakte (Handlungen) mit ihrer Veränderung zum Vormonat und '
+            . 'den Kanälen, die die Veränderung treiben (aus den kanaele-Werten). Das sind zwei '
+            . 'verschiedene Grössen, niemals addieren. Fehlen Kanäle in einem Monat '
+            . '(nicht_in_beiden_monaten_erhoben), deute das nicht als Rückgang. '
             . 'WICHTIG zum Sichtbarkeits-Trend: Wenn die klassische Google-Sichtbarkeit sinkt, während '
             . 'die KI-Sichtbarkeit gut ist, ORDNE das ein: Ein Teil des Rückgangs kann daran liegen, '
             . 'dass sich die Nutzung von der klassischen Suche hin zu KI-Assistenten und Google '
@@ -344,16 +351,39 @@ final class ReportBuilder
     {
         $facts = [];
 
-        // OVS — die Dach-Kennzahl (aktive Sichtkontakte, plattformübergreifend).
-        $ovsHist = $this->repo->visibilityScoreHistory($clientId, $period);
-        if ($ovsHist) {
-            $last = (int) end($ovsHist)['score'];
-            $facts['sichtbarkeits_score_ovs'] = ['aktueller_monat' => $last];
-            if (count($ovsHist) >= 2) {
-                $first = (int) $ovsHist[0]['score'];
-                $facts['sichtbarkeits_score_ovs']['veränderung_prozent'] =
-                    $first > 0 ? round(($last - $first) / $first * 100) : null;
+        // Reichweite + aktive Kontakte (zwei Grössen, nie addieren), mit Vormonat. Die
+        // Veränderung zählt nur Kanäle, die in beiden Monaten erhoben wurden.
+        $hist = $this->repo->visibilityScoreHistory($clientId, $period);
+        $cur = $hist ? end($hist) : null;
+        if ($cur && $cur['period'] === $period) {
+            $prevPeriod = date('Y-m', strtotime($period . '-01 -1 month'));
+            $prev = null;
+            foreach ($hist as $h) {
+                $prev = $h['period'] === $prevPeriod ? $h : $prev;
             }
+            $kanaele = static function (array $now, ?array $before): array {
+                $out = [];
+                foreach ($now as $k => $val) {
+                    if ($val !== null || ($before[$k] ?? null) !== null) {
+                        $out[VisibilityScore::label($k)] = ['monat' => $val, 'vormonat' => $before[$k] ?? null];
+                    }
+                }
+                return $out;
+            };
+            $g = ['reichweite_einblendungen' => $cur['reach'], 'aktive_kontakte_handlungen' => $cur['active']];
+            if ($prev) {
+                $cr = VisibilityScore::change($cur['reach_components'], $prev['reach_components']);
+                $ca = VisibilityScore::change($cur['active_components'], $prev['active_components']);
+                $g['reichweite_veränderung_zum_vormonat_prozent'] = $cr['percent'];
+                $g['aktive_kontakte_veränderung_zum_vormonat_prozent'] = $ca['percent'];
+                $miss = array_unique(array_merge($cr['missing'], $ca['missing']));
+                if ($miss) {
+                    $g['nicht_in_beiden_monaten_erhoben'] = array_map([VisibilityScore::class, 'label'], $miss);
+                }
+            }
+            $g['kanaele_reichweite'] = $kanaele($cur['reach_components'], $prev['reach_components'] ?? null);
+            $g['kanaele_aktive_kontakte'] = $kanaele($cur['active_components'], $prev['active_components'] ?? null);
+            $facts['sichtbarkeit_gesamt'] = $g;
         }
 
         // Gesamt-Traffic der Website (die massgebliche Zahl für Klicks/Impressionen).
@@ -394,6 +424,20 @@ final class ReportBuilder
         // GEO
         $geo = $this->repo->geoSummary($clientId, $period);
         foreach ($geo as $engine => $s) {
+            // Bing AI hat KEINE Rate: Der Export listet nur Anfragen MIT Zitierung, «erwähnt»
+            // ist dort immer 100 %. Als Rate an die Summary gegeben, schrieb sie Jul–Okt 2026
+            // «bei allen getesteten Anfragen erwähnt». Darum absolute Zahlen, getrennt.
+            if ($engine === 'bing_ai') {
+                $bingStats = $this->repo->bingAiStats($clientId, $period);
+                $facts['bing_ai_copilot'] = array_filter([
+                    'zitationen_monat' => $bingStats['citations_total'] ?? null,
+                    'grounding_anfragen_mit_zitierung' => $s['prompts'],
+                    'hinweis' => 'Microsoft liefert nur Anfragen, bei denen die Domain zitiert wurde '
+                        . '(Stichprobe). KEINE Erwähnungsrate nennen und nicht von «getesteten Anfragen» '
+                        . 'sprechen; nur absolute Zitationen.',
+                ], static fn($v) => $v !== null);
+                continue;
+            }
             $facts['ki_sichtbarkeit'][$engine] = [
                 'prompts' => $s['prompts'],
                 'erwähnt' => $s['mentioned'],
@@ -763,7 +807,7 @@ final class ReportBuilder
         $md = "## 2. Onsite / Technisches SEO\n\n";
 
         if (!$audit) {
-            $md .= $this->gray('Noch nicht erhoben. Erhebung mit `collect --onsite`.') . "\n\n";
+            $md .= $this->gray('Für diesen Monat nicht erhoben.') . "\n\n";
             return $md;
         }
 
@@ -1037,7 +1081,7 @@ final class ReportBuilder
         $md = "## 3. Offsite / Backlinks\n\n";
 
         if (!$b) {
-            $md .= $this->gray('Noch nicht erhoben. Erhebung mit `collect --offsite`.') . "\n\n";
+            $md .= $this->gray('Für diesen Monat nicht erhoben.') . "\n\n";
             return $md;
         }
 
@@ -1104,13 +1148,17 @@ final class ReportBuilder
 
         $md .= "_Wird die Marke in KI-Antworten erwähnt oder als Quelle zitiert? "
             . "Pro Kanal: Anteil der Anfragen mit Erwähnung._\n\n";
-        $md .= "| KI-Kanal | Anfragen | Erwähnt | Zitiert | Sichtbarkeit |\n|---|---:|---:|---:|---:|\n";
 
         // Prompt-basierte Kanäle: echte Erwähnungs-Rate (erwähnt/getestete Anfragen).
         // Bing-AI läuft NICHT über eigene Prompts, sondern über Microsofts Zitations-Export
         // (nur zitierte Queries) → keine Rate, separater Absatz weiter unten.
-        $labels = ['chatgpt' => 'ChatGPT', 'gemini' => 'Gemini', 'claude' => 'Claude',
-            'perplexity' => 'Perplexity', 'ai_overview' => 'Google AI Overview'];
+        $labels = self::GEO_LABELS;
+        if (array_intersect_key($labels, $summary)) {
+            $md .= "| KI-Kanal | Anfragen | Erwähnt | Zitiert | Sichtbarkeit |\n|---|---:|---:|---:|---:|\n";
+        } else {
+            // Nur Bing-AI-Import vorhanden (z.B. nachgeholter Monat ohne --geo): keine leere Tabelle.
+            $md .= $this->gray('ChatGPT, Perplexity und Google AI Overviews: für diesen Monat nicht erhoben.') . "\n\n";
+        }
         $rateSummary = [];
         foreach ($labels as $engine => $label) {
             if (!isset($summary[$engine])) {
@@ -1128,9 +1176,11 @@ final class ReportBuilder
             $md .= $this->charts->geoVisibility($rateSummary);
         }
 
-        $md .= $this->gray('Hinweis: Bei Google AI Overview zählt eine Zitierung als Quelle in der '
-            . 'KI-Zusammenfassung (geprüft je Keyword). Bei den Chat-Assistenten zählt die Erwähnung '
-            . 'der Marke in der Antwort auf die definierten Prompts.') . "\n\n";
+        if ($rateSummary) {
+            $md .= $this->gray('Hinweis: Bei Google AI Overview zählt eine Zitierung als Quelle in der '
+                . 'KI-Zusammenfassung (geprüft je Keyword). Bei den Chat-Assistenten zählt die Erwähnung '
+                . 'der Marke in der Antwort auf die definierten Prompts.') . "\n\n";
+        }
 
         // Konkrete Beispiele je Kanal: getestete Anfrage + in KI-Antworten zitierte Quellen.
         $examples = $this->repo->geoExamples($clientId, $period);
@@ -1381,10 +1431,18 @@ final class ReportBuilder
             . "|---|---|---:|---:|---:|---:|\n";
 
         $latestListSize = null;
+        $hasBotClicks = false;
         foreach ($rows as $r) {
             $rec = $r['recipients'] !== null ? (int) $r['recipients'] : null;
             $openRate = $rec ? round((int) ($r['opens'] ?? 0) / $rec * 100, 1) : null;
             $clickRate = $rec ? round((int) ($r['clicks'] ?? 0) / $rec * 100, 1) : null;
+            // Mehr Klicks als Öffnungen kann kein Mensch: Sendy zählt Gesamtklicks, Spamfilter
+            // klicken Links an (#77: 711 Klicks bei 330 Öffnungen). Dann keine Rate zeigen.
+            $botClicks = $r['clicks'] !== null && $r['opens'] !== null && (int) $r['clicks'] > (int) $r['opens'];
+            if ($botClicks) {
+                $clickRate = null;
+                $hasBotClicks = true;
+            }
             if ($latestListSize === null && $r['list_size'] !== null) {
                 $latestListSize = (int) $r['list_size'];
             }
@@ -1407,7 +1465,10 @@ final class ReportBuilder
         $md .= $this->gray('Nur aggregierte Kennzahlen des eigenen Newsletters, keine '
             . 'Empfänger-Adressen. Öffnungsrate = eindeutige Öffnungen / Empfänger, '
             . 'Klickrate = eindeutige Klicks / Empfänger. „—" = vom Versandtool nicht '
-            . 'geliefert.') . "\n\n";
+            . 'geliefert.'
+            . ($hasBotClicks ? ' Bei einzelnen Ausgaben fehlt die Klickrate, weil mehr Klicks als '
+                . 'Öffnungen gemeldet wurden: Spamfilter klicken Links automatisch an, die Zahl ist '
+                . 'dort nicht aussagekräftig.' : '')) . "\n\n";
 
         return $md;
     }
@@ -1419,77 +1480,170 @@ final class ReportBuilder
     }
 
     /**
-     * Berechnet den OVS aus den Monatsdaten aller Kanäle und speichert ihn (Zeitreihe).
+     * Berechnet Reichweite + aktive Kontakte aus den Monatsdaten aller Kanäle und speichert
+     * sie (Zeitreihe). Nicht erhobene Kanäle bleiben null (Report: «–»), s. VisibilityScore.
      * @param ?array{clicks:int,impressions:int,ctr:float,position:float} $gscTotals
-     * @return array{score:int,components:array<string,int>}
+     * @param array<string,mixed> $cfg
+     * @return array{reach:?int, active:?int, reach_components:array<string,?int>, active_components:array<string,?int>}
      */
-    private function computeAndStoreOvs(int $clientId, string $period, ?array $gscTotals): array
+    private function computeAndStoreOvs(int $clientId, string $period, ?array $gscTotals, array $cfg = []): array
     {
         $in = [];
         if ($gscTotals) {
-            $in['google_clicks'] = $gscTotals['clicks'];
-            $in['google_impressions'] = $gscTotals['impressions'];
-            $in['google_ctr'] = $gscTotals['ctr'];
+            $in['google_impressionen'] = $gscTotals['impressions'];
+            $in['google_klicks'] = $gscTotals['clicks'];
         }
-        // Bing-Klicks (getrackte Keywords) als grobe Näherung, falls vorhanden.
+        // Bing-Klicks (getrackte Keywords) als grobe Näherung, falls im Monat erhoben.
         $rank = $this->repo->rankingSummary($clientId, $period);
         if (isset($rank['bing'])) {
-            $in['bing_clicks'] = (int) ($rank['bing']['clicks'] ?? 0);
+            $in['bing_klicks'] = (int) ($rank['bing']['clicks'] ?? 0);
         }
-        // KI-Nennungen (Summe „erwähnt" über alle GEO-Kanäle).
-        $geo = $this->repo->geoSummary($clientId, $period);
-        $in['geo_mentions'] = array_sum(array_map(static fn($s) => (int) $s['mentioned'], $geo));
-        // Social-Views (Summe der monatlichen Views je Kanal).
+        // Zitierungen in Copilot/Bing-KI: Einblendungen der Website als Quelle in KI-Antworten.
+        $bingAi = $this->repo->bingAiStats($clientId, $period);
+        if ($bingAi && $bingAi['citations_total'] !== null) {
+            $in['bing_ki_zitierungen'] = (int) $bingAi['citations_total'];
+        }
+        // Social: Summe nur über Kanäle, die den Wert liefern.
         $social = $this->repo->socialMonthly($clientId, $period);
-        $in['social_views'] = array_sum(array_map(static fn($r) => (int) ($r['monthly_views'] ?? 0), $social));
-        // Newsletter-Öffnungen (Summe über Kampagnen des Monats).
-        $nl = $this->repo->newsletterCampaigns($clientId, $period, 12);
-        $in['newsletter_opens'] = array_sum(array_map(static fn($r) => (int) ($r['opens'] ?? 0), $nl));
+        foreach (['social_views' => 'monthly_views', 'social_interaktionen' => 'engagements',
+                  'profilaufrufe' => 'profile_views'] as $key => $field) {
+            $vals = array_filter(array_map(static fn($r) => $r[$field] ?? null, $social), static fn($v) => $v !== null);
+            if ($vals) {
+                $in[$key] = array_sum($vals);
+            }
+        }
+        // Newsletter: zugestellte Exemplare der Ausgaben DIESES Monats. Kein Versand = 0
+        // (erhoben, nur nichts verschickt), sofern der Kunde überhaupt einen Newsletter hat.
+        // Öffnungen bewusst nicht: Apple MPP öffnet automatisch.
+        if (!empty($cfg['newsletter'])) {
+            $nl = $this->repo->newsletterCampaigns($clientId, $period, 12, onlyMonth: true);
+            $in['newsletter_zugestellt'] = array_sum(array_map(static fn($r) => (int) ($r['recipients'] ?? 0), $nl));
+            // Klicks = Leser mit Klick ohne Mail-Scanner (Sendy: human_clickers). Kein Versand = 0;
+            // Ausgaben ohne bereinigte Klickzahl (clicks NULL) machen den Wert «nicht erhoben».
+            $clicks = array_map(static fn($r) => $r['clicks'] ?? null, $nl);
+            $in['newsletter_klicks'] = in_array(null, $clicks, true) ? null : array_sum($clicks);
+        }
 
-        $ovs = VisibilityScore::compute($in);
-        $this->repo->saveVisibilityScore($clientId, $period, $ovs['score'], $ovs['components']);
-        return $ovs;
+        $v = VisibilityScore::compute($in);
+        $this->repo->saveVisibilityScore($clientId, $period, $v);
+        return $v;
     }
 
     /**
-     * OVS-Abschnitt (Dach-Zahl): eine Zahl + offene Zusammensetzung je Kanal + Trend-Chart.
-     * @param array{score:int,components:array<string,int>} $ovs
+     * Nennungsquote in KI-Antworten je Assistent aus unseren Testfragen (ohne Bing-AI, das
+     * keine Quote hat). @return array<string,array{label:string,rate:int,mentioned:int,prompts:int}>
      */
-    private function ovsSection(int $clientId, string $period, array $ovs): string
+    private function geoRates(int $clientId, string $period): array
     {
-        if ($ovs['score'] <= 0) {
-            return ''; // ohne Daten kein Score
+        $out = [];
+        foreach ($this->repo->geoSummary($clientId, $period) as $engine => $s) {
+            if (!isset(self::GEO_LABELS[$engine]) || $s['prompts'] <= 0) {
+                continue;
+            }
+            $out[$engine] = [
+                'label' => self::GEO_LABELS[$engine], 'mentioned' => $s['mentioned'],
+                'prompts' => $s['prompts'], 'rate' => (int) round($s['mentioned'] / $s['prompts'] * 100),
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * «Sichtbarkeit im Überblick»: Reichweite + aktive Kontakte je Kanal mit Vormonat,
+     * GEO-Quote separat, zwei Verlaufs-Charts.
+     * @param array{reach:?int, active:?int, reach_components:array<string,?int>, active_components:array<string,?int>} $v
+     */
+    private function ovsSection(int $clientId, string $period, array $v): string
+    {
+        if ($v['reach'] === null && $v['active'] === null) {
+            return '';
+        }
+        $hist = $this->repo->visibilityScoreHistory($clientId, $period);
+        $prevPeriod = date('Y-m', strtotime($period . '-01 -1 month'));
+        $prev = null;
+        foreach ($hist as $h) {
+            if ($h['period'] === $prevPeriod) {
+                $prev = $h;
+            }
+        }
+        $num = static fn(?int $n): string => $n === null ? '–' : number_format($n, 0, ',', '\'');
+        $pct = static fn(?int $p): string => $p === null ? '–' : ($p > 0 ? '+' : ($p < 0 ? '−' : '±')) . abs($p) . ' %';
+        $prevLabel = $prev ? $this->monthLabel($prevPeriod) : null;
+        $curLabel = $this->monthLabel($period);
+        $geo = $this->geoRates($clientId, $period);
+
+        $md = "## Sichtbarkeit im Überblick\n\n";
+
+        // Kopf-Tabelle: die zwei Zahlen + GEO-Quote.
+        $chgReach = $prev ? VisibilityScore::change($v['reach_components'], $prev['reach_components']) : null;
+        $chgActive = $prev ? VisibilityScore::change($v['active_components'], $prev['active_components']) : null;
+        $md .= $prev
+            ? "| | {$prevLabel} | {$curLabel} | Veränderung |\n|---|---:|---:|---:|\n"
+            : "| | {$curLabel} |\n|---|---:|\n";
+        $row = function (string $label, ?int $p, ?int $c, ?array $chg) use ($num, $pct, $prev): string {
+            return $prev
+                ? "| {$label} | {$num($p)} | {$num($c)} | " . $pct($chg['percent'] ?? null) . " |\n"
+                : "| {$label} | {$num($c)} |\n";
+        };
+        $md .= $row('**Reichweite** (Einblendungen)', $prev['reach'] ?? null, $v['reach'], $chgReach);
+        $md .= $row('**Aktive Kontakte** (Handlungen)', $prev['active'] ?? null, $v['active'], $chgActive);
+        if ($geo) {
+            $m = array_sum(array_column($geo, 'mentioned'));
+            $pr = array_sum(array_column($geo, 'prompts'));
+            $md .= $prev
+                ? "| **KI-Sichtbarkeit** (Anteil Testfragen mit Nennung) | | " . round($m / $pr * 100) . " % | |\n"
+                : "| **KI-Sichtbarkeit** (Anteil Testfragen mit Nennung) | " . round($m / $pr * 100) . " % |\n";
+        }
+        $md .= "\n";
+        $missing = array_unique(array_merge($chgReach['missing'] ?? [], $chgActive['missing'] ?? []));
+        if ($missing) {
+            $md .= $this->gray('Die Veränderung vergleicht nur Kanäle, die in beiden Monaten erhoben '
+                . 'wurden. Nicht in beiden Monaten erhoben: '
+                . implode(', ', array_map([VisibilityScore::class, 'label'], $missing)) . '.') . "\n\n";
         }
 
-        $md = "## Sichtbarkeits-Score (OVS)\n\n";
-        $md .= "**" . number_format($ovs['score'], 0, ',', '\'') . " aktive Sichtkontakte** "
-            . "im " . $this->monthLabel($period) . ".\n\n";
-        $md .= $this->gray('Der Openstream Visibility Score bündelt die Sichtbarkeit über alle '
-            . 'Kanäle zu einer Zahl: wie oft wurde das Unternehmen diesen Monat online aktiv '
-            . 'gesehen (Klicks, Views, KI-Nennungen, Newsletter-Öffnungen). Impressionen zählen '
-            . 'dabei nicht roh, sondern mit der tatsächlichen Klickrate gewichtet (also als '
-            . 'erwartete Besuche), damit die Zahl ehrlich bleibt. Nennungen in KI-Antworten '
-            . 'zählen ' . VisibilityScore::GEO_WEIGHT . '-fach, da eine Empfehlung durch einen '
-            . 'KI-Assistenten erfahrungsgemäss wertvoller ist als ein klassischer Klick.') . "\n\n";
-
-        // Trend-Chart (falls ≥2 Monate).
-        $hist = $this->repo->visibilityScoreHistory($clientId, $period);
-        if ($this->charts !== null && count($hist) >= 2) {
-            $chart = $this->charts->ovsTrend($hist);
-            if ($chart !== '') {
-                $md .= $chart;
+        // Je Block: Kanal-Tabelle + Verlaufs-Chart.
+        $blocks = [
+            ['Reichweite: Wie oft wurde ' . 'das Unternehmen angezeigt?', 'reach', 'reach_components',
+             'Eine Einblendung heisst: Der Inhalt war auf einem Bildschirm, gelesen oder angeschaut '
+             . 'wurde er nicht unbedingt. Ein Social-View zählt, sobald ein Video startet, auch '
+             . 'automatisch im Feed; bei LinkedIn sind es die Impressionen. Zitierungen in '
+             . 'Copilot/Bing-KI: wie oft die Website als Quelle in einer KI-Antwort erschien '
+             . '(laut Microsoft eine Stichprobe).'],
+            ['Aktive Kontakte: Wie oft hat jemand gehandelt?', 'active', 'active_components',
+             'Nur echte Handlungen von Menschen: Besuche der Website aus der Suche, Likes, '
+             . 'Kommentare und Shares, Profilaufrufe sowie Newsletter-Leser, die einen Link '
+             . 'angeklickt haben. Automatische Klicks von Spamfiltern (die jeden Link einer Mail '
+             . 'öffnen) sind herausgerechnet. Newsletter-Öffnungen zählen bewusst nicht: Apple Mail '
+             . 'öffnet E-Mails automatisch.'],
+        ];
+        foreach ($blocks as [$title, $key, $compKey, $note]) {
+            $md .= "### {$title}\n\n";
+            $md .= $prev ? "| Kanal | {$prevLabel} | {$curLabel} |\n|---|---:|---:|\n" : "| Kanal | {$curLabel} |\n|---|---:|\n";
+            foreach ($v[$compKey] as $k => $val) {
+                $p = $prev[$compKey][$k] ?? null;
+                if ($val === null && $p === null) {
+                    continue; // Kanal gibt es bei diesem Kunden nicht
+                }
+                $md .= $prev
+                    ? '| ' . VisibilityScore::label($k) . " | {$num($p)} | {$num($val)} |\n"
+                    : '| ' . VisibilityScore::label($k) . " | {$num($val)} |\n";
+            }
+            $md .= "\n" . $this->gray($note) . "\n\n";
+            if ($this->charts !== null) {
+                $md .= $this->charts->scoreTrend($hist, $key);
             }
         }
 
-        // Offene Zusammensetzung.
-        $md .= "**Zusammensetzung:**\n\n";
-        $md .= "| Kanal | Kontakte |\n|---|---:|\n";
-        arsort($ovs['components']);
-        foreach ($ovs['components'] as $key => $val) {
-            $md .= '| ' . VisibilityScore::label($key) . ' | '
-                . number_format($val, 0, ',', '\'') . " |\n";
+        if ($geo) {
+            $md .= "### KI-Sichtbarkeit: Wird das Unternehmen in KI-Antworten genannt?\n\n";
+            $md .= "| Assistent | Nennung |\n|---|---:|\n";
+            foreach ($geo as $g) {
+                $md .= "| {$g['label']} | {$g['rate']} % ({$g['mentioned']} von {$g['prompts']}) |\n";
+            }
+            $md .= "\n" . $this->gray('Anteil unserer Testfragen, bei denen der Assistent das '
+                . 'Unternehmen nennt. Eine Quote, keine Personenzahl, darum nicht addiert.') . "\n\n";
         }
-        $md .= '| **Summe (OVS)** | **' . number_format($ovs['score'], 0, ',', '\'') . "** |\n\n";
 
         return $md;
     }

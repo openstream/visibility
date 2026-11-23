@@ -33,13 +33,16 @@ final class InstagramInsightsProviderTest extends TestCase
 
     public function testCollectsRealMonthlyViews(): void
     {
-        // Instagram-Login-Weg: me/insights views, me/insights reach, me?fields=followers_count.
+        // Instagram-Login-Weg: me/insights views, reach, total_interactions, me?fields=followers_count.
         $provider = $this->providerWith([
             new Response(200, [], json_encode(['data' => [
                 ['name' => 'views', 'total_value' => ['value' => 12000]],
             ]])),
             new Response(200, [], json_encode(['data' => [
                 ['name' => 'reach', 'total_value' => ['value' => 8000]],
+            ]])),
+            new Response(200, [], json_encode(['data' => [
+                ['name' => 'total_interactions', 'total_value' => ['value' => 77]],
             ]])),
             new Response(200, [], json_encode(['followers_count' => 1500])),
         ]);
@@ -55,6 +58,7 @@ final class InstagramInsightsProviderTest extends TestCase
         $this->assertSame('@openstream', $m->account);
         $this->assertSame(12000, $m->monthlyViews); // echte Monats-Views, kein Delta
         $this->assertSame(1500, $m->followers);
+        $this->assertSame(77, $m->engagements);
         $this->assertNull($m->viewsTotal);
         $this->assertSame('instagram_graph', $m->source);
     }
@@ -64,6 +68,8 @@ final class InstagramInsightsProviderTest extends TestCase
         $provider = $this->providerWith([
             new Response(200, [], json_encode(['data' => [['name' => 'views', 'total_value' => ['value' => 300]]]])),
             new Response(200, [], json_encode(['data' => [['name' => 'reach', 'total_value' => ['value' => 250]]]])),
+            // total_interactions schlägt fehl → Views/Follower bleiben, engagements null.
+            new Response(400, [], json_encode(['error' => ['message' => 'metric not supported']])),
             new Response(200, [], json_encode(['followers_count' => 90])),
         ]);
 
@@ -72,12 +78,14 @@ final class InstagramInsightsProviderTest extends TestCase
         $this->assertSame('17841499999999999', $out[0]->account);
         $this->assertSame(300, $out[0]->monthlyViews);
         $this->assertSame(90, $out[0]->followers);
+        $this->assertNull($out[0]->engagements);
     }
 
     public function testHandlesMissingInsightGracefully(): void
     {
         // views fehlt in der Antwort → monthlyViews null, aber Follower trotzdem gelesen.
         $provider = $this->providerWith([
+            new Response(200, [], json_encode(['data' => []])),
             new Response(200, [], json_encode(['data' => []])),
             new Response(200, [], json_encode(['data' => []])),
             new Response(200, [], json_encode(['followers_count' => 42])),

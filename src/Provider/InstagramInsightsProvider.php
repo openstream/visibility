@@ -40,6 +40,13 @@ final class InstagramInsightsProvider implements ConnectedSocialProvider
 
         $views = $this->insightTotal('views', $start, $end, $token);
         $reach = $this->insightTotal('reach', $start, $end, $token);
+        // Interaktionen (Likes, Kommentare, Shares, Saves …) für «Aktive Kontakte». Optional:
+        // schlägt die Metrik fehl, bleiben die Views trotzdem erhalten.
+        try {
+            $interactions = $this->insightTotal('total_interactions', $start, $end, $token);
+        } catch (\Throwable) {
+            $interactions = null;
+        }
         $followers = $this->followerCount($token);
 
         return [new SocialMetric(
@@ -50,6 +57,7 @@ final class InstagramInsightsProvider implements ConnectedSocialProvider
             postsTotal:   null,
             source:       'instagram_graph',
             monthlyViews: $views,
+            engagements:  $interactions,
         )];
     }
 

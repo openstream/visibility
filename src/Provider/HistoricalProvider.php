@@ -25,10 +25,15 @@ final class HistoricalProvider
      */
     public function overview(): array
     {
+        // date_from explizit 12 Monate zurück: Ohne liefert die API nur ~6 Monate, und ein
+        // späterer Abruf mischt sich mit älteren Zeilen. DataForSEO hat die ETV-Skala
+        // zwischendurch geändert (Juli 2026: 421 im Juli-Abruf, 158 im November-Abruf) —
+        // die ganze Reihe muss darum aus EINEM Abruf stammen.
         $res = $this->dfs->post('dataforseo_labs/google/historical_rank_overview/live', [[
             'target'        => $this->normalizeDomain($this->domain),
             'location_code' => self::LOCATION_CH,
             'language_code' => $this->languageCode,
+            'date_from'     => date('Y-m-01', strtotime('-12 months')),
         ]]);
 
         $items = $res['tasks'][0]['result'][0]['items'] ?? [];

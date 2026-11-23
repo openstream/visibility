@@ -9,8 +9,8 @@ namespace Openstream\Visibility\Chart;
  *
  * Kein externer Dienst (kein QuickChart), keine Netzwerk-Calls: alle Diagramme
  * werden als eigenständiges SVG erzeugt und als Datei unter
- * `storage/reports/<kunde>/charts/` abgelegt, im Report relativ eingebettet
- * (`![...](charts/....svg)`). SVG rendert scharf in GitHub/Browsern.
+ * `storage/reports/<kunde>/charts/<YYYY-MM>/` abgelegt, im Report relativ eingebettet
+ * (`![...](charts/<YYYY-MM>/....svg)`). SVG rendert scharf in GitHub/Browsern.
  *
  * Deutsche Zahlenformatierung (Tausender ' , Dezimal ,). Farben zurückhaltend,
  * ein Akzent-Blau plus Grautöne, passend zum sachlichen Report.

@@ -351,7 +351,7 @@ final class CollectCommand extends Command
             try {
                 $provider = \Openstream\Visibility\Provider\YouTubeProvider::fromEnv();
                 $metrics = $provider->collect($yt);
-                $n = $repo->saveSocialMetrics($clientId, $metrics, $measuredAt);
+                $n = $repo->saveSocialMetrics($clientId, $this->monthlyOnlyIfPast($metrics, $measuredAt), $measuredAt);
                 $io->success("YouTube (Data API): {$n} Kanal/Kanäle erhoben.");
                 $written += $n;
             } catch (\Throwable $e) {
@@ -417,7 +417,7 @@ final class CollectCommand extends Command
             }
             try {
                 $metrics = $provider->collectConnected($conn, $measuredAt);
-                $n = $repo->saveSocialMetrics($clientId, $metrics, $measuredAt);
+                $n = $repo->saveSocialMetrics($clientId, $this->monthlyOnlyIfPast($metrics, $measuredAt), $measuredAt);
                 $io->success(sprintf('%s (OAuth): %d Kanal/Kanäle erhoben.', $conn['platform'], $n));
                 $written += $n;
             } catch (\Throwable $e) {
@@ -425,6 +425,27 @@ final class CollectCommand extends Command
             }
         }
         return $written;
+    }
+
+    /**
+     * Bei rückwirkendem Lauf (--date in einem vergangenen Monat) die Lebenszeit-Zähler
+     * (Follower, Gesamt-Views, Gesamt-Beiträge) verwerfen: Die APIs liefern dafür nur den
+     * HEUTIGEN Stand, rückdatiert ergibt das falsche Monats-Deltas (Okt 2026 zeigte
+     * «0 Beiträge auf YouTube/TikTok», weil Sep- und Okt-Zeile beide den Nov-Stand trugen).
+     * Echte Monatswerte (Analytics/Insights) bleiben.
+     *
+     * @param array<int,\Openstream\Visibility\Provider\SocialMetric> $metrics
+     * @return array<int,\Openstream\Visibility\Provider\SocialMetric>
+     */
+    private function monthlyOnlyIfPast(array $metrics, string $measuredAt): array
+    {
+        if (substr($measuredAt, 0, 7) >= date('Y-m')) {
+            return $metrics;
+        }
+        return array_map(static fn($m) => new \Openstream\Visibility\Provider\SocialMetric(
+            $m->platform, $m->account, null, null, null, $m->source,
+            $m->monthlyViews, $m->monthlyPosts, $m->engagements, $m->profileViews,
+        ), $metrics);
     }
 
     /**

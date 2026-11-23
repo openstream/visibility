@@ -69,15 +69,15 @@ final class ReportCommand extends Command
             mkdir($dir, 0775, true);
         }
 
-        // Charts landen als SVG unter <dir>/charts/ und werden relativ eingebettet.
-        $charts = new \Openstream\Visibility\Chart\ReportCharts($dir);
+        // Charts landen als SVG unter <dir>/charts/<period>/ und werden relativ eingebettet.
+        $charts = new \Openstream\Visibility\Chart\ReportCharts($dir, $period);
         $md = (new ReportBuilder($repo, $claude, $charts))->build($clientId, $period, $cfg);
 
         $path = "{$dir}/{$period}.md";
         file_put_contents($path, $md);
 
         $io->success("Report erstellt: {$path}");
-        $io->text("Diagramme: {$dir}/charts/");
+        $io->text("Diagramme: {$dir}/charts/{$period}/");
         return Command::SUCCESS;
     }
 }

@@ -232,6 +232,11 @@ CREATE TABLE IF NOT EXISTS visibility_score (
     KEY idx_vscore_client (client_id, period),
     CONSTRAINT fk_vscore_client FOREIGN KEY (client_id) REFERENCES clients (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- Seit 20.11.2026 statt OVS: Reichweite + aktive Kontakte (s. VisibilityScore). NULL = kein
+-- Kanal erhoben. score bleibt (NOT NULL, Altbestand) und trägt die Reichweite;
+-- components = {"reach":{kanal:wert|null},"active":{…}}.
+ALTER TABLE visibility_score ADD COLUMN IF NOT EXISTS reach BIGINT UNSIGNED NULL AFTER score;
+ALTER TABLE visibility_score ADD COLUMN IF NOT EXISTS active BIGINT UNSIGNED NULL AFTER reach;
 
 -- Newsletter-Kennzahlen je Kampagne/Ausgabe (Owned Media). Provider: sendy | mailchimp.
 -- Eigene, private Daten des Kunden; nur aggregierte Raten, keine Empfänger-Adressen.
