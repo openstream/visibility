@@ -14,6 +14,8 @@ use Openstream\Visibility\App;
  *   - subscriberCount (gerundet)
  *   - videoCount
  * Monats-Views leitet der Report aus der Differenz zweier viewCount-Stände ab.
+ * Beiträge im Monat: über die Upload-Playlist (contentDetails.videoPublishedAt), damit
+ * auch rückwirkend exakt (der Lebenszeit-Zähler videoCount kennt keine Vergangenheit).
  *
  * Akzeptiert je Account: rohe Kanal-ID (UC...), Kanal-URL (/channel/UC...),
  * oder Handle (@name bzw. /@name / handle-URL). Handles werden per
@@ -44,8 +46,10 @@ final class YouTubeProvider implements SocialProvider
         return 'youtube';
     }
 
-    public function collect(array $accounts): array
+    /** @param ?string $measuredAt Y-m-d; zählt die in diesem Monat veröffentlichten Videos */
+    public function collect(array $accounts, ?string $measuredAt = null): array
     {
+        $month = substr($measuredAt ?? date('Y-m-d'), 0, 7);
         $out = [];
         foreach ($accounts as $account) {
             $account = trim((string) $account);
@@ -60,6 +64,11 @@ final class YouTubeProvider implements SocialProvider
             if ($stats === null) {
                 continue;
             }
+            try {
+                $monthlyPosts = isset($stats['_uploads']) ? $this->uploadsInMonth($stats['_uploads'], $month) : null;
+            } catch (\Throwable) {
+                $monthlyPosts = null;
+            }
             $out[] = new SocialMetric(
                 platform:   'youtube',
                 account:    $account,
@@ -67,6 +76,7 @@ final class YouTubeProvider implements SocialProvider
                 viewsTotal: isset($stats['viewCount']) ? (int) $stats['viewCount'] : null,
                 postsTotal: isset($stats['videoCount']) ? (int) $stats['videoCount'] : null,
                 source:     'youtube_data_api',
+                monthlyPosts: $monthlyPosts,
             );
         }
         return $out;
@@ -81,12 +91,60 @@ final class YouTubeProvider implements SocialProvider
     {
         [$param, $value] = self::resolve($account);
         $res = $this->http->get('channels', ['query' => [
-            'part'    => 'statistics',
+            'part'    => 'statistics,contentDetails',
             $param    => $value,
             'key'     => $this->apiKey,
         ]]);
         $data = json_decode((string) $res->getBody(), true);
-        return $data['items'][0]['statistics'] ?? null;
+        $item = $data['items'][0] ?? null;
+        if ($item === null || !isset($item['statistics'])) {
+            return null;
+        }
+        $stats = $item['statistics'];
+        if (isset($item['contentDetails']['relatedPlaylists']['uploads'])) {
+            $stats['_uploads'] = $item['contentDetails']['relatedPlaylists']['uploads'];
+        }
+        return $stats;
+    }
+
+    /**
+     * Anzahl Videos (inkl. Shorts) der Upload-Playlist, die im Monat veröffentlicht wurden.
+     * Die Playlist liefert die neuesten zuerst; Abbruch, sobald ein Video vor dem Monat liegt.
+     */
+    private function uploadsInMonth(string $playlistId, string $month): int
+    {
+        $count = 0;
+        $pageToken = null;
+        for ($page = 0; $page < 20; $page++) {
+            $query = ['part' => 'contentDetails', 'playlistId' => $playlistId, 'maxResults' => 50, 'key' => $this->apiKey];
+            if ($pageToken !== null) {
+                $query['pageToken'] = $pageToken;
+            }
+            $data = json_decode((string) $this->http->get('playlistItems', ['query' => $query])->getBody(), true);
+            foreach ($data['items'] ?? [] as $it) {
+                $published = $it['contentDetails']['videoPublishedAt'] ?? null;
+                if ($published === null) {
+                    continue; // privates/gelöschtes Video
+                }
+                $m = self::monthOf($published);
+                if ($m === $month) {
+                    $count++;
+                } elseif ($m < $month) {
+                    return $count;
+                }
+            }
+            $pageToken = $data['nextPageToken'] ?? null;
+            if ($pageToken === null) {
+                break;
+            }
+        }
+        return $count;
+    }
+
+    /** Kalendermonat (YYYY-MM, Europe/Zurich) eines ISO-Zeitstempels. */
+    public static function monthOf(string $iso): string
+    {
+        return (new \DateTimeImmutable($iso))->setTimezone(new \DateTimeZone('Europe/Zurich'))->format('Y-m');
     }
 
     /**

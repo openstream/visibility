@@ -79,4 +79,11 @@ final class TikTokProviderTest extends TestCase
         $this->assertSame(5, $out[0]->viewsTotal);
         $this->assertSame(10, $out[0]->followers);
     }
+
+    public function testMonthOfUsesZurichTime(): void
+    {
+        // 31.10.2026 23:30 UTC = 01.11.2026 00:30 in Zürich → zählt für November.
+        $this->assertSame('2026-11', \Openstream\Visibility\Provider\TikTokProvider::monthOf(1793489400));
+        $this->assertSame('2026-10', \Openstream\Visibility\Provider\TikTokProvider::monthOf(1793400000));
+    }
 }

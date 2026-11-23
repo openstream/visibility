@@ -73,11 +73,15 @@ final class ReportCommand extends Command
         $charts = new \Openstream\Visibility\Chart\ReportCharts($dir, $period);
         $md = (new ReportBuilder($repo, $claude, $charts))->build($clientId, $period, $cfg);
 
-        $path = "{$dir}/{$period}.md";
-        file_put_contents($path, $md);
+        // Ausgabe seit 23.11.2026 als EINE eigenständige HTML-Datei (Inhaltsverzeichnis,
+        // Diagramme inline). Das Markdown ist nur noch Zwischenstufe.
+        $title = 'Visibility Report ' . ($cfg['name'] ?? $slug) . ' ' . $period;
+        $html = (new \Openstream\Visibility\Report\HtmlRenderer($dir))->render($md, $title);
+        $path = "{$dir}/{$period}.html";
+        file_put_contents($path, $html);
 
         $io->success("Report erstellt: {$path}");
-        $io->text("Diagramme: {$dir}/charts/{$period}/");
+        $io->text("Diagramme (zusätzlich inline im HTML): {$dir}/charts/{$period}/");
         return Command::SUCCESS;
     }
 }

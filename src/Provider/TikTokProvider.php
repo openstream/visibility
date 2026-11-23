@@ -51,8 +51,9 @@ final class TikTokProvider implements ConnectedSocialProvider
         ]);
         $user = (json_decode((string) $userRes->getBody(), true)['data']['user'] ?? []);
 
-        // 2) View-Counts über alle Videos summieren (paginiert).
-        [$viewsTotal, $countedVideos] = $this->sumVideoViews($auth);
+        // 2) View-Counts über alle Videos summieren (paginiert), dabei die im Monat von
+        //    $measuredAt veröffentlichten Videos zählen (create_time, auch rückwirkend exakt).
+        [$viewsTotal, $countedVideos, $monthlyPosts] = $this->sumVideoViews($auth, substr($measuredAt, 0, 7));
 
         $account = (string) ($connection['account_ref'] ?? $connection['account_label']
             ?? ($user['display_name'] ?? 'tiktok'));
@@ -65,18 +66,21 @@ final class TikTokProvider implements ConnectedSocialProvider
             postsTotal:   isset($user['video_count']) ? (int) $user['video_count'] : $countedVideos,
             source:       'tiktok_api',
             monthlyViews: null, // TikTok liefert keine echten Monats-Views → Delta via socialMonthly()
+            monthlyPosts: $monthlyPosts,
         )];
     }
 
     /**
      * Summiert die View-Counts aller Videos über die paginierte video/list/-API.
      * @param array<string,string> $auth
-     * @return array{0:int,1:int} [Views gesamt, Anzahl gezählter Videos]
+     * @param string $month YYYY-MM, für die Zahl der in diesem Monat veröffentlichten Videos
+     * @return array{0:int,1:int,2:int} [Views gesamt, Anzahl gezählter Videos, Videos im Monat]
      */
-    private function sumVideoViews(array $auth): array
+    private function sumVideoViews(array $auth, string $month): array
     {
         $views = 0;
         $counted = 0;
+        $inMonth = 0;
         $cursor = null;
 
         for ($page = 0; $page < self::MAX_PAGES; $page++) {
@@ -94,6 +98,9 @@ final class TikTokProvider implements ConnectedSocialProvider
             foreach ($videos as $v) {
                 $views += self::viewCount($v);
                 $counted++;
+                if (isset($v['create_time']) && self::monthOf((int) $v['create_time']) === $month) {
+                    $inMonth++;
+                }
             }
             if (empty($data['has_more']) || !isset($data['cursor'])) {
                 break;
@@ -101,7 +108,14 @@ final class TikTokProvider implements ConnectedSocialProvider
             $cursor = $data['cursor'];
         }
 
-        return [$views, $counted];
+        return [$views, $counted, $inMonth];
+    }
+
+    /** Kalendermonat (YYYY-MM, Europe/Zurich) eines Unix-Zeitstempels. */
+    public static function monthOf(int $unix): string
+    {
+        return (new \DateTimeImmutable('@' . $unix))
+            ->setTimezone(new \DateTimeZone('Europe/Zurich'))->format('Y-m');
     }
 
     /**

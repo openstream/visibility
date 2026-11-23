@@ -294,6 +294,25 @@ Secrets aus dem Repo bleiben und pro Kunde getrennte Accounts möglich sind.
   Zeitreihe (Öffnungs-/Klickrate über die Ausgaben, Listen-Wachstum). Kunden ohne
   Newsletter: Abschnitt sauber ausblenden.
 
+### Report-Format und Aufbau (seit 23.11.2026)
+
+`report` schreibt **eine eigenständige HTML-Datei** `storage/reports/<slug>/<YYYY-MM>.html`
+(`Report\HtmlRenderer`): Der `ReportBuilder` erzeugt weiter Markdown als Zwischenstufe,
+`league/commonmark` macht daraus HTML mit verlinktem Inhaltsverzeichnis (Platzhalter `[TOC]`,
+Ebenen 2 und 3) und Sprungmarken, die SVG-Diagramme werden eingebettet (die Datei funktioniert
+allein, z.B. als Mail-Anhang), mit Druck-CSS (jeder Hauptabschnitt auf neuer Seite).
+Reports bis August 2026 liegen noch als `.md` vor.
+
+Aufbau: Zusammenfassung → Sichtbarkeit im Überblick → Suche (Google und Bing) → KI-Suche
+(GEO) → Social Media (inkl. **Beiträge und Views je Monat**, 6 Monate) → Newsletter →
+Website-Technik und Verlinkung → Anhang (So lesen Sie diesen Report, Markt-Kontext Schweiz,
+Datenquellen). Erst das Ergebnis, dann die Kanäle, Technik als Ursache, Erklärstücke zuletzt.
+
+**Beiträge je Monat** kommen aus den Veröffentlichungsdaten, nicht aus Lebenszeit-Zählern, und
+sind damit auch rückwirkend exakt: YouTube über die Upload-Playlist (Data API), TikTok über
+`create_time` der Videoliste, Instagram über `me/media`, LinkedIn aus dem Export. Die
+Summary prüft damit, ob Views mit der Veröffentlichungsfrequenz zusammenhängen.
+
 ### Sichtbarkeit im Überblick: Reichweite + aktive Kontakte (ersetzt den OVS)
 
 Seit 20.11.2026 zeigt der Report **zwei** Monatszahlen mit je einer sauberen Einheit, plus

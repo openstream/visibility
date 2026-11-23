@@ -56,15 +56,18 @@ final class ReportBuilder
         $ovs = $this->computeAndStoreOvs($clientId, $period, $gscTotals, $cfg);
 
         // Detail-Abschnitte zuerst bauen (die Summary fasst deren Zahlen zusammen).
+        // Reihenfolge (seit 23.11.2026): erst das Ergebnis (Summary, Überblick), dann die Kanäle
+        // vom stärksten Signal her (Suche, KI, Social, Newsletter), dann Technik als Ursache,
+        // Erklärstücke und Markt-Kontext als Anhang. Der Renderer baut daraus das Inhaltsverzeichnis.
         $sections  = $this->ovsSection($clientId, $period, $ovs);
-        $sections .= $this->marketContext($activeGeo);
-        $sections .= $this->visibilityTrend($clientId, $period);
+        // Suche: Gesamt + Rankings + Keywords, darunter Verlauf und Breite.
         $sections .= $this->searchRankings($clientId, $period, $prevPeriod, $gscTotals, $gscDist);
+        $sections .= $this->visibilityTrend($clientId, $period);
         $sections .= $this->visibilityBreadth($clientId, $period);
-        $sections .= $this->onsiteOffsite($clientId, $period, $cfg);
         $sections .= $this->geoSection($clientId, $period, $name);
         $sections .= $this->socialSection($clientId, $period);
         $sections .= $this->newsletterSection($clientId, $period, $cfg);
+        $sections .= "## Website-Technik und Verlinkung\n\n" . $this->onsiteOffsite($clientId, $period, $cfg);
 
         $md  = "# " . $this->reportTitle($name, $cfg) . "\n\n";
         $md .= "**Website:** " . $this->websiteLink($domain) . "  \n";
@@ -73,20 +76,21 @@ final class ReportBuilder
         }
         $md .= "**Berichtsmonat:** " . $this->monthLabel($period) . "  \n";
         $md .= "**Erstellt:** " . date('d.m.Y') . "\n\n";
-        $md .= "---\n\n";
+        $md .= "[TOC]\n\n";
 
         $hasSocial = $this->repo->socialMonthly($clientId, $period) !== [];
-        $md .= $this->intro($name, $hasSocial, $cfg);
         $md .= $this->executiveSummary($clientId, $period, $name, $domain, $gscTotals);
         $md .= $sections;
+        $md .= $this->intro($name, $hasSocial, $cfg);
+        $md .= $this->marketContext($activeGeo);
 
-        $md .= "\n---\n";
-        $md .= "_Automatisch erstellt vom Visibility Dashboard. Datenquellen: Google Search "
-            . "Console, Bing Webmaster Tools, Bing AI Performance, DataForSEO (SERP, OnPage, "
-            . "Backlinks, AI Optimization, Keywords Data, Labs), Google PageSpeed Insights, "
-            . "Mozilla Observatory, YouTube Data & Analytics API, Instagram Graph API, "
-            . "TikTok Display API, Sendy._  \n";
-        $md .= "_Quellcode: [github.com/openstream/visibility](https://github.com/openstream/visibility)._\n";
+        $md .= "## Datenquellen\n\n";
+        $md .= "Google Search Console, Bing Webmaster Tools, Bing AI Performance, DataForSEO (SERP, "
+            . "OnPage, Backlinks, AI Optimization, Keywords Data, Labs), Google PageSpeed Insights, "
+            . "Mozilla Observatory, YouTube Data & Analytics API, Instagram Graph API, TikTok Display "
+            . "API und Studio-Export, LinkedIn-Export, Sendy.\n\n";
+        $md .= "_Automatisch erstellt vom Visibility Dashboard. Quellcode: "
+            . "[github.com/openstream/visibility](https://github.com/openstream/visibility)._\n";
 
         return $md;
     }
@@ -260,7 +264,7 @@ final class ReportBuilder
         $hasNewsletter = !empty($cfg['newsletter']);
         $cadence = (int) ($cfg['newsletter']['cadence_months'] ?? 1);
 
-        $md  = "## Worum es geht\n\n";
+        $md  = "## So lesen Sie diesen Report\n\n";
         $md .= "Dieser Report zeigt monatlich, wie sichtbar {$name} online ist "
             . ($hasSocial ? "- über Website, KI-Antworten und Social Media hinweg:\n\n" : "in "
             . "beiden Welten der Websuche:\n\n");
@@ -271,7 +275,7 @@ final class ReportBuilder
             . "ChatGPT, Perplexity, Google AI Overviews oder Microsoft Copilot erwähnt und zitiert? "
             . "Immer mehr Menschen suchen so, und dort sichtbar zu sein wird zunehmend entscheidend.\n";
         if ($hasSocial) {
-            $md .= "- **Social Media:** Wie entwickeln sich die eigenen Kanäle (YouTube, TikTok, "
+            $md .= "- **Social Media:** Wie entwickeln sich die eigenen Kanäle (YouTube, TikTok, LinkedIn, "
                 . "Instagram) - Views und Follower über die Zeit?\n";
         }
         if ($hasNewsletter) {
@@ -307,6 +311,10 @@ final class ReportBuilder
             . 'Falls Social-Media-Daten geliefert werden (social_media/social_views_gesamt): '
             . 'erwähne die Social-Sichtbarkeit kurz (monatliche Views je Kanal bzw. gesamt) als '
             . 'eigenen Aspekt der Unternehmens-Sichtbarkeit. Wenn keine Social-Daten da sind, lass es weg. '
+            . 'Prüfe mit social_verlauf_views_und_beitraege, ob sinkende oder steigende Views mit der '
+            . 'Zahl veröffentlichter Beiträge zusammenhängen (je Plattform, über die Monate), und nenne '
+            . 'den Zusammenhang nur, wenn die Zahlen ihn zeigen. Formuliere ihn als Beobachtung, nicht '
+            . 'als bewiesene Ursache. '
             . 'Falls sichtbarkeit_gesamt geliefert wird: nenne im ERSTEN Bullet Reichweite '
             . '(Einblendungen) UND aktive Kontakte (Handlungen) mit ihrer Veränderung zum Vormonat und '
             . 'den Kanälen, die die Veränderung treiben (aus den kanaele-Werten). Das sind zwei '
@@ -339,7 +347,7 @@ final class ReportBuilder
         }
 
         $md  = "## Zusammenfassung\n\n";
-        $md .= trim($text) . "\n\n---\n\n";
+        $md .= trim($text) . "\n\n";
         return $md;
     }
 
@@ -443,6 +451,12 @@ final class ReportBuilder
                 'erwähnt' => $s['mentioned'],
                 'erwähnungsrate_prozent' => $s['prompts'] > 0 ? round($s['mentioned'] / $s['prompts'] * 100) : 0,
             ];
+        }
+
+        // Verlauf Beiträge/Views je Plattform (6 Monate): Basis für die Einordnung, ob Views
+        // mit der Veröffentlichungsfrequenz zusammenhängen.
+        if ($hist = $this->socialHistoryData($clientId, $period)) {
+            $facts['social_verlauf_views_und_beitraege'] = $hist;
         }
 
         // Social Media (eigene Kanäle) — monatliche Views je Plattform + Total.
@@ -564,7 +578,7 @@ final class ReportBuilder
             return '';
         }
 
-        $md = "## Sichtbarkeitsbreite (Google, alle Rankings)\n\n";
+        $md = "### Sichtbarkeitsbreite (Google, alle Rankings)\n\n";
         $md .= '_Alle Keywords, für die die Website in der Schweiz rankt, nicht nur die getrackten '
             . "(Quelle: DataForSEO Labs)._\n\n";
         $md .= '**Die Website rankt in der Schweiz für ' . number_format($labs['ranked_total'], 0, ',', '\'')
@@ -612,7 +626,7 @@ final class ReportBuilder
             return ''; // ohne Verlauf (min. 2 Punkte) kein Trend-Abschnitt
         }
 
-        $md = "## Sichtbarkeits-Verlauf (Google)\n\n";
+        $md = "### Sichtbarkeits-Verlauf (Google)\n\n";
         $md .= "_Geschätzte Sichtbarkeit (ETV) und Anzahl rankender Keywords je Monat, "
             . "rückwirkend aus DataForSEO. Zeigt den Trend, nicht nur die Momentaufnahme._\n\n";
         $md .= $this->gray('**ETV** (Estimated Traffic Value) = geschätzter monatlicher '
@@ -679,7 +693,7 @@ final class ReportBuilder
     {
         $summary = $this->repo->rankingSummary($clientId, $period);
 
-        $md = "## 1. Suchmaschinen-Rankings\n\n";
+        $md = "## Suche: Google und Bing\n\n";
 
         // (a) Gesamt-Traffic der Website bei Google (echte Property-Zahlen, kein getracktes Subset).
         if ($gscTotals) {
@@ -804,7 +818,7 @@ final class ReportBuilder
     private function onsiteSection(int $clientId, string $period): string
     {
         $audit = $this->repo->onsiteAudit($clientId, $period);
-        $md = "## 2. Onsite / Technisches SEO\n\n";
+        $md = "### Technik der Website (Onsite)\n\n";
 
         if (!$audit) {
             $md .= $this->gray('Für diesen Monat nicht erhoben.') . "\n\n";
@@ -1078,7 +1092,7 @@ final class ReportBuilder
     private function offsiteSection(int $clientId, string $period, array $cfg = []): string
     {
         $b = $this->repo->backlinks($clientId, $period);
-        $md = "## 3. Offsite / Backlinks\n\n";
+        $md = "### Verlinkung von aussen (Offsite)\n\n";
 
         if (!$b) {
             $md .= $this->gray('Für diesen Monat nicht erhoben.') . "\n\n";
@@ -1138,7 +1152,7 @@ final class ReportBuilder
     private function geoSection(int $clientId, string $period, string $name = ''): string
     {
         $summary = $this->repo->geoSummary($clientId, $period);
-        $md = "## 4. GEO: Sichtbarkeit in KI-Antworten\n\n";
+        $md = "## KI-Suche (GEO)\n\n";
 
         if (!$summary) {
             $md .= "> _Noch nicht erhoben._ Geplant: Erwähnungen/Citations in ChatGPT, Gemini, "
@@ -1293,7 +1307,7 @@ final class ReportBuilder
 
         $labels = ['youtube' => 'YouTube', 'tiktok' => 'TikTok', 'instagram' => 'Instagram',
             'linkedin' => 'LinkedIn'];
-        $md = "## 5. Social Media\n\n";
+        $md = "## Social Media\n\n";
         $md .= "_Sichtbarkeit der eigenen Social-Media-Kanäle: monatliche Views, veröffentlichte "
             . "Beiträge und Follower je Plattform._\n\n";
         // Interaktions-Spalte nur zeigen, wenn mindestens eine Quelle sie liefert —
@@ -1376,8 +1390,8 @@ final class ReportBuilder
 
         $note = 'Monatliche Views je Kanal. Bei per OAuth verbundenen Kanälen sind '
             . 'es die exakten Monatswerte der offiziellen Analytics-APIs; sonst der Zuwachs der '
-            . 'Gesamt-Views im Monat. „Beiträge (Monat)" ist der Zuwachs der veröffentlichten '
-            . 'Beiträge. „—" bedeutet: noch kein Vergleichswert vorhanden.';
+            . 'Gesamt-Views im Monat. „Beiträge (Monat)" ist die Zahl der im Monat veröffentlichten '
+            . 'Beiträge. „—" bedeutet: nicht erhoben.';
         if ($haveEngagements) {
             $note .= ' „Interaktionen" sind Likes, Kommentare und geteilte Beiträge im Monat; '
                 . 'sie liegen nur für Kanäle vor, deren Export sie ausweist.';
@@ -1387,7 +1401,59 @@ final class ReportBuilder
                 . 'ersten Messpunkt im Monat Vergleichswerte), der echte Monatswert liegt höher.';
         }
         $md .= $this->gray($note) . "\n\n";
+        $md .= $this->socialHistory($clientId, $period, $labels);
 
+        return $md;
+    }
+
+    /**
+     * Monatsverlauf je Plattform: Beiträge und Views der letzten 6 Monate (bis Berichtsmonat).
+     * Zeigt, ob Views mit der Veröffentlichungsfrequenz zusammenhängen (Okt 2026: seit August
+     * kaum Videos auf YouTube/TikTok/Instagram, Instagram-Views 2'387 → 158).
+     * @return array<string,array<string,array{views:?int,posts:?int}>> [platform][YYYY-MM]
+     */
+    private function socialHistoryData(int $clientId, string $period, int $months = 6): array
+    {
+        $out = [];
+        for ($i = $months - 1; $i >= 0; $i--) {
+            $p = date('Y-m', strtotime($period . "-01 -{$i} month"));
+            foreach ($this->repo->socialMonthly($clientId, $p) as $r) {
+                $out[$r['platform']][$p] = ['views' => $r['monthly_views'], 'posts' => $r['monthly_posts'] ?? null];
+            }
+        }
+        return $out;
+    }
+
+    /** @param array<string,string> $labels */
+    private function socialHistory(int $clientId, string $period, array $labels): string
+    {
+        $data = $this->socialHistoryData($clientId, $period);
+        $periods = [];
+        foreach ($data as $byMonth) {
+            $periods = array_unique(array_merge($periods, array_keys($byMonth)));
+        }
+        sort($periods);
+        if (count($periods) < 2) {
+            return '';
+        }
+        $md = "### Beiträge und Views je Monat\n\n";
+        $md .= '| Monat | ' . implode(' | ', array_map(static fn($pl) => $labels[$pl] ?? ucfirst($pl), array_keys($data))) . " |\n";
+        $md .= '|---|' . str_repeat('---:|', count($data)) . "\n";
+        foreach ($periods as $p) {
+            $md .= '| ' . $this->monthLabel($p);
+            foreach ($data as $byMonth) {
+                $c = $byMonth[$p] ?? null;
+                $v = $c['views'] ?? null;
+                $n = $c['posts'] ?? null;
+                $md .= ' | ' . ($v !== null ? number_format($v, 0, ',', '\'') : '–')
+                    . ($n !== null ? " ({$n})" : '');
+            }
+            $md .= " |\n";
+        }
+        $md .= "\n" . $this->gray('Views im Monat, in Klammern die Anzahl im Monat veröffentlichter '
+            . 'Beiträge. Videos wirken oft über Monate nach: Ein Kanal kann ohne neue Beiträge '
+            . 'Views halten (ältere Videos werden weiter gefunden) oder rasch verlieren (der Feed '
+            . 'zeigt vor allem Neues).') . "\n\n";
         return $md;
     }
 
@@ -1409,7 +1475,7 @@ final class ReportBuilder
             if (!$hasNewsletter) {
                 return '';
             }
-            $md = "## 6. Newsletter\n\n";
+            $md = "## Newsletter\n\n";
             if ($cadence >= 2) {
                 $md .= "_In diesem Monat wurde keine Newsletter-Ausgabe verschickt: Der Newsletter "
                     . "erscheint alle {$cadence} Monate. Kennzahlen (Öffnungs-/Klickraten, "
@@ -1420,7 +1486,7 @@ final class ReportBuilder
             return $md;
         }
 
-        $md = "## 6. Newsletter\n\n";
+        $md = "## Newsletter\n\n";
         $rhythmusHinweis = $cadence >= 2
             ? " Der Newsletter erscheint alle {$cadence} Monate; gezeigt werden die jeweils "
               . "jüngsten Ausgaben, auch wenn im Berichtsmonat keine neue verschickt wurde."

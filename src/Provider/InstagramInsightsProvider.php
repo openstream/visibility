@@ -48,6 +48,12 @@ final class InstagramInsightsProvider implements ConnectedSocialProvider
             $interactions = null;
         }
         $followers = $this->followerCount($token);
+        // Beiträge im Monat aus den Veröffentlichungsdaten (auch rückwirkend exakt). Optional.
+        try {
+            $monthlyPosts = $this->mediaInMonth($token, substr($measuredAt, 0, 7));
+        } catch (\Throwable) {
+            $monthlyPosts = null;
+        }
 
         return [new SocialMetric(
             platform:     'instagram',
@@ -58,6 +64,7 @@ final class InstagramInsightsProvider implements ConnectedSocialProvider
             source:       'instagram_graph',
             monthlyViews: $views,
             engagements:  $interactions,
+            monthlyPosts: $monthlyPosts,
         )];
     }
 
@@ -84,6 +91,35 @@ final class InstagramInsightsProvider implements ConnectedSocialProvider
             }
         }
         return null;
+    }
+
+    /**
+     * Anzahl Beiträge (Bilder, Videos, Reels, Karussells) mit timestamp im Monat. me/media
+     * liefert die neuesten zuerst; Abbruch, sobald ein Beitrag vor dem Monat liegt.
+     */
+    private function mediaInMonth(string $token, string $month): int
+    {
+        $count = 0;
+        $url = self::GRAPH . 'me/media';
+        $query = ['fields' => 'timestamp', 'limit' => 100, 'access_token' => $token];
+        for ($page = 0; $page < 20 && $url !== null; $page++) {
+            $data = json_decode((string) $this->http->get($url, ['query' => $query])->getBody(), true);
+            foreach ($data['data'] ?? [] as $m) {
+                if (!isset($m['timestamp'])) {
+                    continue;
+                }
+                $mm = (new \DateTimeImmutable($m['timestamp']))
+                    ->setTimezone(new \DateTimeZone('Europe/Zurich'))->format('Y-m');
+                if ($mm === $month) {
+                    $count++;
+                } elseif ($mm < $month) {
+                    return $count;
+                }
+            }
+            $url = $data['paging']['next'] ?? null;
+            $query = []; // die next-URL enthält alle Parameter
+        }
+        return $count;
     }
 
     private function followerCount(string $token): ?int

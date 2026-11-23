@@ -16,6 +16,7 @@
 !/storage/reports/openstream/
 /storage/reports/openstream/*
 !/storage/reports/openstream/2*.md
+!/storage/reports/openstream/2*.html
 !/storage/reports/openstream/charts/
 !/storage/reports/openstream/charts/*.svg
 

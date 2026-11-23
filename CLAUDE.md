@@ -50,9 +50,10 @@ Es ist ein **SEO + GEO Dashboard** mit Social- und Newsletter-Kanälen. Ersetzt 
   neue/verlorene Links, Anchor-Texte, Wettbewerber-Backlink-Vergleich.
 
 **Output pro Kunde und Monat:**
-1. Ein ausführlicher **Visibility-Report als `.md`** (auf Deutsch).
+1. Ein ausführlicher **Visibility-Report als eigenständige `.html`-Datei** (auf Deutsch, mit
+   Inhaltsverzeichnis, Diagramme inline; seit 23.11.2026, vorher `.md`).
 2. Eine **Executive Summary** (kurz, deutsch) → wird als Body-Text der Mail an
-   den Kunden geschickt. Der ausführliche `.md`-Report ist Anhang/Verweis.
+   den Kunden geschickt. Der ausführliche HTML-Report ist Anhang/Verweis.
 
 Der Report kann **automatisch (monatlich) oder manuell** per Mail versendet werden.
 
@@ -97,7 +98,7 @@ Der Report kann **automatisch (monatlich) oder manuell** per Mail versendet werd
   wöchentlichen Datenpunkten erzeugt (`report`). So bekommen wir historische
   Entwicklung *innerhalb* des Monats für die Diagramme, ohne die Kosten von
   Daily-Tracking. Kein Daily nötig.
-- **Diagramme sind Pflicht** — im Dashboard und im `.md`-Report. Immer beides:
+- **Diagramme sind Pflicht** — im Dashboard und im Report. Immer beides:
   **Momentaufnahme** (aktueller Stand) *und* **historische Entwicklung** (Zeitreihe
   über die Wochen/Monate). Siehe README → „Diagramme & Visualisierung".
 - **Lokal zuerst mit DDEV**, später evtl. produktiv auf `visibility.openstream.ch`.
@@ -166,7 +167,8 @@ können, ohne den Report-Code anzufassen. API-Keys nur aus `.env`.
   („richtig verstanden?"). `collect` läuft erst mit freigegebenen Listen.
   Profil & Prompts sind CH-lokalisiert und **lebende Config** (quartalsweise/bei
   Relaunch prüfen). Siehe README → „Keyword- & GEO-Prompt-Generierung".
-- **Reports** landen unter `storage/reports/<kunde>/<YYYY-MM>.md`. Roh-API-Antworten
+- **Reports** landen unter `storage/reports/<kunde>/<YYYY-MM>.html` (Diagramme zusätzlich als SVG
+  unter `charts/<YYYY-MM>/`). Roh-API-Antworten
   unter `storage/raw/...` cachen (Kosten + Reproduzierbarkeit).
 - **Kein Live-API-Call in der Web-UI** ohne Not — teuer/langsam. UI liest aus DB;
   Erhebung läuft über CLI-Kommandos/Cron.

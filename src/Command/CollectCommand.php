@@ -350,7 +350,7 @@ final class CollectCommand extends Command
         if ($yt) {
             try {
                 $provider = \Openstream\Visibility\Provider\YouTubeProvider::fromEnv();
-                $metrics = $provider->collect($yt);
+                $metrics = $provider->collect($yt, $measuredAt);
                 $n = $repo->saveSocialMetrics($clientId, $this->monthlyOnlyIfPast($metrics, $measuredAt), $measuredAt);
                 $io->success("YouTube (Data API): {$n} Kanal/Kanäle erhoben.");
                 $written += $n;
