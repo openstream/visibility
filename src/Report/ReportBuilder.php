@@ -429,6 +429,16 @@ final class ReportBuilder
             }
         }
 
+        $serp = $this->repo->serpSnapshot($clientId, $period);
+        if ($serp) {
+            $facts['google_rang_momentaufnahme'] = [
+                'keywords_in_top_100' => $serp['ranked'],
+                'keywords_getrackt' => $serp['total'],
+                'stichtag' => $serp['measured_at'],
+                'hinweis' => 'DataForSEO-Abfrage an einem Tag, getrennt von den GSC-Werten',
+            ];
+        }
+
         // GEO
         $geo = $this->repo->geoSummary($clientId, $period);
         foreach ($geo as $engine => $s) {
@@ -746,7 +756,7 @@ final class ReportBuilder
             $md .= $this->gray('Für die getrackten Keywords liegen für ' . $this->monthLabel($period)
                 . ' keine Positionsdaten vor (in diesem Monat nicht erhoben). Die Gesamt- und '
                 . 'GSC-Rankings oben sind davon unberührt.') . "\n\n";
-            return $md;
+            return $md . $this->serpSection($clientId, $period, $prevPeriod);
         }
 
         // (b) Getrackte Keywords — ausdrücklich als Subset gekennzeichnet, damit die
@@ -808,6 +818,55 @@ final class ReportBuilder
                 . 'nicht rückwirkend. Ab der laufenden Erhebung sind sie wieder enthalten.') . "\n\n";
         }
 
+        return $md . $this->serpSection($clientId, $period, $prevPeriod);
+    }
+
+    /**
+     * Google-Rang der getrackten Keywords laut DataForSEO (Momentaufnahme, Schweiz, Top 100).
+     * Getrennt von GSC: GSC kennt nur Keywords mit Impressionen und mittelt über 28 Tage,
+     * SERP zeigt den Rang an einem Tag — auch für Keywords, bei denen die Seite (noch) fehlt.
+     */
+    private function serpSection(int $clientId, string $period, string $prevPeriod): string
+    {
+        $snap = $this->repo->serpSnapshot($clientId, $period);
+        if (!$snap) {
+            return '';
+        }
+        $date = (new \DateTimeImmutable($snap['measured_at']))->format('d.m.Y');
+        $md = "### Google-Rang der getrackten Keywords (Momentaufnahme)\n\n";
+        $md .= $this->gray("Abfrage der Google-Suche Schweiz am {$date} (DataForSEO), erste 100 Treffer. "
+            . 'Anders als die Search Console oben zeigt das auch Keywords, für die die Website '
+            . 'noch nicht gefunden wird. Es ist der Stand an einem Tag, kein Monatsmittel.') . "\n\n";
+
+        $line = "**{$snap['ranked']} von {$snap['total']} getrackten Keywords** sind unter den ersten 100 Treffern";
+        $prev = $this->repo->serpSnapshot($clientId, $prevPeriod);
+        if ($prev) {
+            $d = $snap['ranked'] - $prev['ranked'];
+            $line .= ' (Vormonat: ' . $prev['ranked'] . ($d !== 0 ? ', ' . ($d > 0 ? '+' : '') . $d : '') . ')';
+        }
+        $top10 = count(array_filter($snap['rows'], static fn($r) => $r['position'] !== null && $r['position'] <= 10));
+        $md .= $line . ", davon {$top10} auf der ersten Seite.\n\n";
+
+        $ranked = array_values(array_filter($snap['rows'], static fn($r) => $r['position'] !== null));
+        if ($ranked) {
+            $md .= "| Keyword | Position | Seite |\n|---|---:|---|\n";
+            foreach (array_slice($ranked, 0, 15) as $r) {
+                $path = $r['url'] !== null ? (parse_url($r['url'], PHP_URL_PATH) ?: '/') : '—';
+                $md .= '| ' . $this->cell($r['keyword']) . ' | ' . $this->fmtPos($r['position'])
+                    . ' | ' . $this->cell($path) . " |\n";
+            }
+            $md .= "\n";
+        }
+
+        // Chancen: nicht gefunden, aber Suchvolumen vorhanden.
+        $missing = array_filter($snap['rows'], static fn($r) => $r['position'] === null && ($r['search_volume'] ?? 0) > 0);
+        if ($missing) {
+            usort($missing, static fn($a, $b) => $b['search_volume'] <=> $a['search_volume']);
+            $names = array_map(static fn($r) => $r['keyword'] . ' (' . number_format($r['search_volume'], 0, ',', '\'') . ')',
+                array_slice($missing, 0, 5));
+            $md .= $this->gray('Noch nicht unter den ersten 100, aber gesucht (Suchvolumen/Monat): '
+                . implode(', ', $names) . '.') . "\n\n";
+        }
         return $md;
     }
 

@@ -686,7 +686,9 @@ final class ClientRepository
     {
         // Datumsbereich statt DATE_FORMAT-String (vermeidet Collation-Konflikte, indexnutzbar).
         [$start, $end] = $this->monthRange($period);
-        // Letzter Erhebungstag im Monat je (engine) — Momentaufnahme des Monats.
+        // Letzter Erhebungstag im Monat je (engine, source) — Momentaufnahme des Monats.
+        // DataForSEO-SERP bleibt draussen: Es ist eine Rang-Momentaufnahme ohne Impressionen und
+        // würde die GSC-Ø-Position verfälschen und die Keywords doppelt zählen → serpSnapshot().
         // JOIN (nicht LEFT) auf approved=1: deaktivierte Keywords (z.B. Agentur-Begriffe nach
         // Positionierungs-Wechsel) fallen sofort aus dem Report, auch wenn noch alte
         // measurements existieren — ohne die historischen Messwerte zu löschen.
@@ -696,9 +698,10 @@ final class ClientRepository
              FROM measurements m
              JOIN keywords k ON k.id = m.keyword_id AND k.approved = 1
              WHERE m.client_id = :cid
+               AND m.source <> 'dataforseo_serp'
                AND m.measured_at = (
                    SELECT MAX(measured_at) FROM measurements
-                   WHERE client_id = :cid2 AND engine = m.engine
+                   WHERE client_id = :cid2 AND engine = m.engine AND source = m.source
                      AND measured_at BETWEEN :start AND :end
                )
              ORDER BY m.engine, m.impressions DESC, m.position ASC"
@@ -734,6 +737,47 @@ final class ClientRepository
         return $out;
     }
 
+    /**
+     * Google-Rang laut DataForSEO-SERP (Schweiz, Top 100) am letzten SERP-Erhebungstag im Monat.
+     * Eigene Sicht neben GSC: auch Keywords ohne Impressionen, dafür nur eine Momentaufnahme.
+     *
+     * @return ?array{measured_at:string,total:int,ranked:int,rows:array<int,array{keyword:string,position:?float,url:?string,search_volume:?int}>}
+     */
+    public function serpSnapshot(int $clientId, string $period): ?array
+    {
+        [$start, $end] = $this->monthRange($period);
+        $stmt = $this->db->prepare(
+            "SELECT k.keyword, m.position, m.url, k.search_volume, m.measured_at
+             FROM measurements m
+             JOIN keywords k ON k.id = m.keyword_id AND k.approved = 1
+             WHERE m.client_id = :cid AND m.source = 'dataforseo_serp' AND m.engine = 'google'
+               AND m.measured_at = (
+                   SELECT MAX(measured_at) FROM measurements
+                   WHERE client_id = :cid2 AND source = 'dataforseo_serp' AND engine = 'google'
+                     AND measured_at BETWEEN :start AND :end
+               )
+             ORDER BY m.position IS NULL, m.position ASC, k.search_volume DESC"
+        );
+        $stmt->execute(['cid' => $clientId, 'cid2' => $clientId, 'start' => $start, 'end' => $end]);
+        $rows = $stmt->fetchAll();
+        if (!$rows) {
+            return null;
+        }
+        $out = ['measured_at' => (string) $rows[0]['measured_at'], 'total' => count($rows), 'ranked' => 0, 'rows' => []];
+        foreach ($rows as $r) {
+            if ($r['position'] !== null) {
+                $out['ranked']++;
+            }
+            $out['rows'][] = [
+                'keyword'       => (string) $r['keyword'],
+                'position'      => $r['position'] !== null ? (float) $r['position'] : null,
+                'url'           => $r['url'] !== null ? (string) $r['url'] : null,
+                'search_volume' => $r['search_volume'] !== null ? (int) $r['search_volume'] : null,
+            ];
+        }
+        return $out;
+    }
+
     /** Ø-Position je Engine für einen Monat (für Delta-Vergleich). @return array<string,?float> */
     public function avgPositionByEngine(int $clientId, string $period): array
     {
@@ -741,7 +785,7 @@ final class ClientRepository
         $stmt = $this->db->prepare(
             "SELECT engine, ROUND(AVG(position),1) avg_pos
              FROM measurements
-             WHERE client_id = ? AND position IS NOT NULL
+             WHERE client_id = ? AND position IS NOT NULL AND source <> 'dataforseo_serp'
                AND measured_at BETWEEN ? AND ?
              GROUP BY engine"
         );
